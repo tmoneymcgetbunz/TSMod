@@ -1,15 +1,22 @@
--- [TSMod] Dragan bomb trap prototype (research pass item 3; TEST ONLY until the user approves a kit change).
+-- [TSMod] Dragan bomb trap: Blasting Charge, Ash Scholar level 14. The user approved it on 2026-11-19 (mod.json).
 -- Blasting Charge (BATTLE_ABILITY_BLASTING_CHARGE_N105P) = Steel Trap with its own trap actor (BP_ENV_co_TrapBomb_N105P:
 -- the Explosives' model, bomb blast effect + sound, bear-trap meshes hidden). The vanilla trigger still hits the stepper
--- and ends their turn; this hook adds the blast. Facts used (docs/MECHANICS.md "Battle-hook natives"):
+-- and ends their turn; this hook adds the blast. Facts used:
 --   activationTrap(stepperName) runs trap triggers; ApplyDamage(unit, amount) deals flat damage to a battle unit;
 --   StartFire(x, y) lights burnable tiles; GetUnitStatus(u) has Hp/PercentHp; GetUnitNameList(ETeamIdTEAM_B) = enemies.
--- Placements are remembered per battle (the Lua state resets on level load). Gold codes: +1 charge recorded, +10 blast fired,
--- +1000 error in the hook.
+-- Placements are remembered per battle (the Lua state resets on level load). Each event and each error of a hook
+-- goes to TSMod_log.txt (mods/release_log). The hooks ignore errors in single effect, damage, and fire calls.
 TSMOD_BOMB_TRAPS = TSMOD_BOMB_TRAPS or {}
 local TSMOD_BC_ID = "BATTLE_ABILITY_BLASTING_CHARGE_N105P"
 local TSMOD_BC_UNIT = "UNIT_MASTER_CH_N105"
 local TSMOD_BC_RATE = 0.15   -- blast: 15% of each target's max HP
+local tsmod_dt_env = getfenv(1)
+
+-- Writes a line to the release log (mods/release_log). Does nothing if that mod is not in the build.
+local function tsmod_dt_log(...)
+  local f = rawget(tsmod_dt_env, "TSMOD_RLOG")
+  if type(f) == "function" then pcall(f, ...) end
+end
 
 local function tsmod_bomb_blast(pos)
   pcall(SpawnEffectMapGridCoord, "hit_Fire000", pos.X, pos.Y, 0, 0, 1.5)
@@ -27,21 +34,21 @@ local function tsmod_bomb_blast(pos)
   for _, d in ipairs({{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
     pcall(StartFire, pos.X + d[1], pos.Y + d[2])
   end
-  pcall(AddGameMoney, 10)
+  tsmod_dt_log("dragan: trap blast at", pos.X, pos.Y)
 end
 
 local tsmod_bc_orig_after = CheckTrapAndSlipAfterAction
 function CheckTrapAndSlipAfterAction(activeUnit)
-  local ok = pcall(function()
+  local ok, err = pcall(function()
     if activeUnit == TSMOD_BC_UNIT and l_SelectedAttackInfo ~= nil and l_SelectedAttackInfo.InfoGopId == TSMOD_BC_ID then
       local c = GetAttackTargetCoordinate()
       if c ~= nil then
         table.insert(TSMOD_BOMB_TRAPS, {X = c.X, Y = c.Y})
-        AddGameMoney(1)
+        tsmod_dt_log("dragan: trap recorded at", c.X, c.Y)
       end
     end
   end)
-  if not ok then pcall(AddGameMoney, 1000) end
+  if not ok then tsmod_dt_log("dragan: error in the trap record", err) end
   return tsmod_bc_orig_after(activeUnit)
 end
 
@@ -50,7 +57,7 @@ function activationTrap(damageUnitName)
   local pos = nil
   pcall(function() pos = GetActorMapGridLocation(damageUnitName) end)
   local result = tsmod_bc_orig_trap(damageUnitName)
-  local ok = pcall(function()
+  local ok, err = pcall(function()
     if pos == nil then return end
     for i, t in ipairs(TSMOD_BOMB_TRAPS) do
       if t.X == pos.X and t.Y == pos.Y then
@@ -60,26 +67,38 @@ function activationTrap(damageUnitName)
       end
     end
   end)
-  if not ok then pcall(AddGameMoney, 1000) end
+  if not ok then tsmod_dt_log("dragan: error in the trap blast", err) end
   return result
 end
 
 -- [TSMod] Dragan v2: Sticky Charge lights the ground (approved 2026-11-19).
--- The time-bomb blast is status-executed and applies no terrain effects [tested, Tests 19-20], so Lua does it:
+-- The time-bomb blast is status-executed and applies no terrain effects [tested in game], so Lua does it:
 --   1. After Dragan throws Sticky Charge (BATTLE_ABILITY_BOOBY_TRAP_N105P), remember every unit that now carries
 --      the DELAY_DAMAGE status (EStatusEffect 34) [read: exe enum], with its tile and HP.
---   2. At several points in the turn flow (after auto-attacks, after damage, at turn start and turn end), check each
+--   2. At several points in the turn flow (after an action, after auto-attacks, after damage, at turn start and turn
+--      end), check each
 --      marked unit. Detonated = the status is gone AND (the unit is dead OR its HP dropped). Then StartFire on its last
 --      tile and the 4 neighbours (StartFire only lights burnable tiles [read]). Status gone without HP loss = defused.
 -- The blast path is [inferred]: AutoAttackImpl -> DamageUnitsTrigger; the polling covers either path.
--- Gold codes: +100 Sticky Charge target marked, +200 ignition fired, +1000 error in a hook (shared with the trap).
+-- Each event and each error of the check goes to TSMod_log.txt (mods/release_log). The check ignores errors in
+-- single fire calls.
 TSMOD_STICKY = TSMOD_STICKY or {}
 local TSMOD_SC_ID = "BATTLE_ABILITY_BOOBY_TRAP_N105P"
 local TSMOD_SC_STATUS = EStatusEffectDELAY_DAMAGE or 34
+local TSMOD_SC_MAX_ERR = 3   -- errors in sequence before the check removes a unit
 
-local function tsmod_sc_has(u)
+-- Reads the DELAY_DAMAGE status of a unit. Returns true and the status (true or false).
+-- If the read raises an error, returns false and the error.
+local function tsmod_sc_read(u)
   local ok, r = pcall(IsStatusEffectTriggered, u, TSMOD_SC_STATUS)
-  return ok and r == true
+  if not ok then return false, r end
+  return true, r == true
+end
+
+-- Returns true if the unit has the status. An error in the read returns false (the unit gets no mark).
+local function tsmod_sc_has(u)
+  local ok, r = tsmod_sc_read(u)
+  return ok and r
 end
 
 local function tsmod_sc_hp(u)
@@ -105,9 +124,11 @@ local function tsmod_sc_mark_targets()
   end
   for u, _ in pairs(names) do
     if IsBattleUnitDead(u) == false and tsmod_sc_has(u) then
-      local p = GetActorMapGridLocation(u)
-      TSMOD_STICKY[u] = {X = p.X, Y = p.Y, Hp = tsmod_sc_hp(u)}
-      AddGameMoney(100)
+      local okp, p = pcall(GetActorMapGridLocation, u)
+      if okp and p ~= nil then
+        TSMOD_STICKY[u] = {X = p.X, Y = p.Y, Hp = tsmod_sc_hp(u)}
+        tsmod_dt_log("dragan: sticky charge on", u)
+      end
     end
   end
 end
@@ -116,35 +137,70 @@ local function tsmod_sc_ignite(pos)
   for _, d in ipairs({{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
     pcall(StartFire, pos.X + d[1], pos.Y + d[2])
   end
-  pcall(AddGameMoney, 200)
+  tsmod_dt_log("dragan: sticky charge fire at", pos.X, pos.Y)
 end
 
+-- Examines 1 marked unit. If a read of the status, the tile, or the HP fails, the function keeps the entry and
+-- returns false and the error. The entry keeps the last known tile and HP. Else the function returns true.
+local function tsmod_sc_check_one(u, m)
+  local dead = IsBattleUnitDead(u) == true
+  local has = false
+  if not dead then
+    local oks, s = tsmod_sc_read(u)
+    if not oks then return false, s end
+    has = s
+  end
+  if has then
+    local okp, p = pcall(GetActorMapGridLocation, u)  -- the unit has the charge: follow the unit
+    if not okp then return false, p end
+    if p ~= nil then m.X = p.X; m.Y = p.Y end
+    local okh, hp = pcall(tsmod_sc_hp, u)
+    if not okh then return false, hp end
+    m.Hp = hp or m.Hp
+  else
+    local hp = nil
+    if not dead then
+      local okh, h = pcall(tsmod_sc_hp, u)
+      if not okh then return false, h end
+      hp = h
+    end
+    TSMOD_STICKY[u] = nil
+    if dead or (hp ~= nil and m.Hp ~= nil and hp < m.Hp) then
+      tsmod_sc_ignite(m)
+    else
+      tsmod_dt_log("dragan: sticky charge defused on", u)
+    end
+  end
+  return true
+end
+
+-- Examines each marked unit in its own pcall. The other marked units continue after an error.
+-- An error does not remove the entry immediately. After TSMOD_SC_MAX_ERR errors in sequence for 1 unit,
+-- the check removes the entry and logs the error 1 time. A check without an error sets the count to 0.
 function TSModStickyCheck()
-  local ok = pcall(function()
-    for u, m in pairs(TSMOD_STICKY) do
-      local dead = IsBattleUnitDead(u) == true
-      if not dead and tsmod_sc_has(u) then
-        local p = GetActorMapGridLocation(u)            -- still carrying it: follow the bearer
-        if p ~= nil then m.X = p.X; m.Y = p.Y end
-        m.Hp = tsmod_sc_hp(u) or m.Hp
-      else
-        local hp = (not dead) and tsmod_sc_hp(u) or nil
+  for u, m in pairs(TSMOD_STICKY) do
+    local ok, good, err = pcall(tsmod_sc_check_one, u, m)
+    if not ok then err = good end
+    if ok and good then
+      m.Err = 0
+    else
+      m.Err = (m.Err or 0) + 1
+      if m.Err >= TSMOD_SC_MAX_ERR then
         TSMOD_STICKY[u] = nil
-        if dead or (hp ~= nil and m.Hp ~= nil and hp < m.Hp) then tsmod_sc_ignite(m) end
+        tsmod_dt_log("dragan: error in the sticky charge check, unit removed:", u, err)
       end
     end
-  end)
-  if not ok then pcall(AddGameMoney, 1000) end
+  end
 end
 
 local tsmod_sc_orig_after = CheckTrapAndSlipAfterAction
 function CheckTrapAndSlipAfterAction(activeUnit)
-  local ok = pcall(function()
+  local ok, err = pcall(function()
     if activeUnit == TSMOD_BC_UNIT and l_SelectedAttackInfo ~= nil and l_SelectedAttackInfo.InfoGopId == TSMOD_SC_ID then
       tsmod_sc_mark_targets()
     end
   end)
-  if not ok then pcall(AddGameMoney, 1000) end
+  if not ok then tsmod_dt_log("dragan: error in the sticky charge record", err) end
   local r = tsmod_sc_orig_after(activeUnit)
   TSModStickyCheck()
   return r

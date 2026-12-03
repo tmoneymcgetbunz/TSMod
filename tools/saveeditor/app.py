@@ -419,8 +419,12 @@ class App(MoreTabs):
         if not self.confirm_discard(): return
         try:
             self.save = model.Save(p); self.path = p
-        except Exception as e:
-            messagebox.showerror(APP, f'Could not open {self.slot_name(p)}:\n{e}'); return
+        except (Exception, SystemExit) as e:   # tsunits.records stops with SystemExit on a file that it cannot parse
+            messagebox.showerror(APP, f'Could not open {self.slot_name(p)}:\n{e}')
+            # Reload, Write, and Restore set self.save to None first. Then remove the old data from the tabs,
+            # so that no action uses it.
+            if not self.save: self.refresh_all()
+            return
         self.lock_lbl.configure(text=('Slot 1: LOCKED' if self.safety.is_locked(p) else ''))
         self.refresh_all()
         self.status.configure(text=f'Opened {self.slot_name(p)}: {len(self.save.unit_recs)} units.')
@@ -465,9 +469,11 @@ class App(MoreTabs):
 
     def edit(self, status, msg, fn):
         """Run an edit after the status gate: Dangerous edits ask first."""
-        if not self.save: return False
+        if not self.save:
+            self.status.configure(text='No save is open. Open a slot first.'); return False
         if status == DANGER and not messagebox.askyesno(APP, f'This edit is Dangerous:\n\n{msg}\n\nApply it anyway?', icon='warning'):
             return False
+        redo = list(getattr(self.save, '_redo', []))   # checkpoint() clears it
         self.save.checkpoint()
         try:
             fn()
@@ -476,6 +482,10 @@ class App(MoreTabs):
             messagebox.showerror(APP, f'The edit failed and nothing was changed:\n{e}')
             self.refresh_all()
             return False
+        s1, n, _, head = self.save._undo[-1]
+        if s1 == self.save.s1 and head == self.save.head and n == len(self.save.history):
+            # The edit changed nothing. Remove its empty undo step and keep the redo steps.
+            self.save._undo.pop(); self.save._redo[:] = redo
         self.refresh_all()
         return True
 
@@ -491,10 +501,12 @@ class App(MoreTabs):
 
     # ---- overview
     def apply_gold(self):
+        if not self.save: return
         v = self.num(self.gold_var.get()); st, m = checks.gold_status(v)
         self.edit(st, m, lambda: self.save.set_i32(self.save.gold_at, v, f'gold = {v:,}', st))
 
     def apply_conv(self):
+        if not self.save: return
         vals = [self.num(v.get()) for v in self.conv_vars]
         def go():
             for i, v in enumerate(vals, 1):
@@ -885,14 +897,35 @@ class App(MoreTabs):
         fn = files[pick]; dst = os.path.join(self.dir_var.get(), fn)
         if self.safety.is_locked(dst):
             if not self.unlock_slot1(dst): return
+        # If the file is open in the editor, open it again after the restore. Then the next Write does not put the
+        # previous data back.
+        # realpath also follows symbolic links (for example, a Proton save folder on the Steam Deck).
+        is_open = bool(self.path) and (os.path.normcase(os.path.realpath(dst))
+                                       == os.path.normcase(os.path.realpath(self.path)))
+        lose = ('\n\nThis file is open in the editor. Its edits that are not written yet will be discarded.'
+                if is_open and self.save and self.save.dirty else '')
         if not messagebox.askyesno(APP, f'Replace {model.SLOT_FILES.get(fn, fn)} in the save folder with the copy from '
-                                        f'{os.path.basename(sel[0])}?\nThe current folder is backed up first.'):
+                                        f'{os.path.basename(sel[0])}?\nThe current folder is backed up first.{lose}'):
             self.safety.slot1_unlocked = False; return
+        def stamp():
+            try:
+                st = os.stat(dst); return st.st_mtime_ns, st.st_size
+            except OSError:
+                return None
+        before = stamp()
         try:
             self.safety.restore(sel[0], fn, self.dir_var.get())
-            messagebox.showinfo(APP, 'Restored and verified.'); self.refresh_slots(); self.refresh_backups()
+            messagebox.showinfo(APP, 'Restored and verified.')
         except Exception as e:
             messagebox.showerror(APP, str(e))
+        self.refresh_slots(); self.refresh_backups()
+        # Also after an error, if the file changed: the restore can stop after it replaced the file (SHA-256 check).
+        # If the file did not change (for example, the game was running), the edits in the editor stay.
+        if is_open and stamp() != before:
+            self.save = None; self.open_path(dst)
+            if not self.save:
+                self.status.configure(text=f'{self.slot_name(dst)} could not be opened after the restore. '
+                                           'Use Reload or open a different slot.')
 
     # ------------------------------------------------------------------------------------------ writing
     def unlock_slot1(self, path):
@@ -907,7 +940,7 @@ class App(MoreTabs):
     def fresh_check(self):
         """(worst rating, text) of a full check of the save as it would be written, against the file it was opened
         from: only problems the edits added count, so the rating can't hide e.g. an imported record whose ids the
-        installed pak lacks (review finding E)."""
+        installed pak lacks."""
         hist = [s for _, s in self.save.history]
         if not self.T:
             return checks.worst(hist + [RISKY]), '\n\nThe game tables are still loading: the save was NOT re-checked.'
@@ -989,9 +1022,26 @@ class App(MoreTabs):
         messagebox.showinfo(APP, f'Saved and verified: {p}')
 
     # ------------------------------------------------------------------------------------------ refresh
+    def clear_view(self):
+        """Remove the data of a save from all tabs. Then the action buttons have no selection and do nothing."""
+        self.unit_sel = None
+        self.u_title.configure(text='Pick a unit')
+        for v in self.u_vars.values(): v.set('')
+        for v in (self.class_var, self.weapon_var, self.squad_var, self.gold_var): v.set('')
+        for v in self.conv_vars: v.set('')
+        for tv in (self.var_tv, self.unit_tv, self.learn_tv, self.node_tv, self.chg_tv, self.cmp_tv):
+            tv.delete(*tv.get_children())
+        self.tip_units.clear(); self.tip_learn.clear()
+        self.ov_info.configure(text='Open a slot to begin.')
+        self.mod_lbl.configure(text=''); self.story_now.configure(text='')
+        # These functions clear their tabs first, and stop when no save is open.
+        self.show_items(); self.show_flags(); self.show_shop(); self.show_orders(); self.show_unlocks()
+        self.refresh_issues()
+
     def refresh_all(self):
         self.title(); self.refresh_backups()
-        if not self.save: return
+        if not self.save:
+            self.clear_view(); return
         s = self.save; T = self.T; pv = s.preview
         try: anchor = s.sysvar('SCENARIO_ANCHOR')['value']
         except KeyError: anchor = None

@@ -169,6 +169,11 @@ class MoreTabs:
                         'moves up to that level')
         if not r or not r[0]: return
         uids, like_game = r
+        # recruit_now skips units that already joined. Remove them here, so that no empty edit is made.
+        cand = set(story.recruit_candidates(self.save))
+        uids = [u for u in uids if u in cand]
+        if not uids:
+            self.status.configure(text='No change: all the selected characters are already in the party.'); return
         names = ', '.join(self.T.name_of(u) for u in uids)
         if not messagebox.askyesno(APP, f'Recruit {len(uids)} character(s) now?\n\n{names}\n\n'
                                         'Nothing is written until Write to slot (your save folder is backed up first).'):
@@ -177,7 +182,7 @@ class MoreTabs:
                   lambda: story.recruit_now(self.save, self.T, uids, rec if like_game else None, RISKY))
 
     # ------------------------------------------------------------------------------------------ recruit records
-    # Remove / back up / restore / scrub (recruit_tools; mods/recruit_records_proposal.md). Remove, restore and scrub
+    # Remove / back up / restore / scrub (recruit_tools). Remove, restore and scrub
     # edit the open save in memory like every other edit (Write to slot writes it, after a full backup); back up
     # writes .tsrecruit files only.
     def _recruit_checklist(self, title, intro, uids, preselect=True, extra=None):
