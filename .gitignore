@@ -67,6 +67,7 @@
 !/tools/unit_actor.py
 !/tools/role_diff.py
 !/tools/make_release.py
+!/tools/check_debug.py
 !/tools/npc_audit.py
 !/tools/make_trap_bomb.py
 !/tools/saveeditor/

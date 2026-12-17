@@ -3,9 +3,9 @@
 The save keeps the story position in the script variable SCENARIO_ANCHOR: an index into the game's
 EScenarioAnchor enum (486 story points, SA_<chapter part>_<point>). Loading a save never runs the game's
 story-progress code: the game resumes the saved level, and the world map shows the marker lists **stored in the save**.
-So changing the anchor alone does nothing [tested 2026-11-21, Tests 43-43c].
+So changing the anchor alone does nothing [tested 2026-11-21].
 
-The warp below (rebuilt 2026-11-22) is the recipe that worked in game (Test 43c, slot 3 v4: right before the Ch.17
+The warp below (rebuilt 2026-11-22) is the recipe that worked in game (tested on a save right before the Ch.17
 regiment split):
   1. SCENARIO_ANCHOR = the target story point;
   2. both stored world-map marker lists: the story markers replaced by the target's markers (+ its follow-event
@@ -17,7 +17,7 @@ regiment split):
      game's own warp keeps it;
   5. the load-screen title (cosmetic; the game rewrites it on its next save).
 Only story points with their own world-map marker can be targets: points that play on their own (auto events,
-narration, no-world) give an empty map (Test 43c soft lock). Data: story_data.json (make_story_data.py).
+narration, no-world) give an empty map (a soft lock in a test). Data: story_data.json (make_story_data.py).
 The party, items and unit availability are not changed: going back keeps everyone who has joined; going forward skips
 the story's joins, events and flags (Dangerous).
 """
@@ -237,6 +237,15 @@ def set_preview_title(save, title_id, subtitle_id):
     return True
 
 
+def worldmap_location(version):
+    """The world-map location block for a save of this format version (story_data.json worldmap_location_hex)."""
+    b = bytes.fromhex(_data()['worldmap_location_hex'])
+    # The template comes from a version 0x39 save. Its bytes [-9:-4] are the bool and the byte that
+    # model._skip_parts_before_units reads only when version > 0x38. Older saves do not have them, so remove them.
+    if version <= 0x38: b = b[:-9] + b[-4:]
+    return b
+
+
 def set_position(save, index, status, T=None):
     """Story warp to a marker point (module docstring). Applies warp_plan()."""
     from . import model
@@ -256,7 +265,7 @@ def set_position(save, index, status, T=None):
         except KeyError:
             pass
     L = save.parts['location']
-    save.splice(L['at'], L['end'], bytes.fromhex(_data()['worldmap_location_hex']), 'resume on the world map', status)
+    save.splice(L['at'], L['end'], worldmap_location(save.version), 'resume on the world map', status)
     if plan['title']:
         set_preview_title(save, *plan['title'])
     save.history.append((f"story warp to {plan['target']} ({plan['direction']}): markers {', '.join(plan['markers'])}; "
@@ -265,7 +274,7 @@ def set_position(save, index, status, T=None):
 
 
 # ------------------------------------------------------------------------------------------------ forward jump
-# Research 2026-11-22 (mods/TESTING.md "Forward story jump"). Going forward, the plain warp above skips everything the
+# Research 2026-11-22. Going forward, the plain warp above skips everything the
 # story does in between. forward_plan() replays what can be read from the game's scripts along the chosen path:
 #   - branch points: a story point whose next list starts with a script variable (the 12 votes, and the exploration
 #     outcomes MS10B_H01_RESERCH_01_SUCCESS / MS11_X21_RESEARCH_01_SUCCESS / ...) continues with next[value]
@@ -527,6 +536,7 @@ def recruit_now(save, T, uids, level, status):
         if save.s1[e + PARTY_STATE_AT] != 0: continue          # only never-joined units; "left" (2) is the story's call
         save.s1[e + PARTY_STATE_AT] = 1
         done.append(uid)
+    if not done: return []                                       # no change: no history line
     out = []
     for uid in done:
         info = save.unit_info(uid)
@@ -543,6 +553,8 @@ def recruit_now(save, T, uids, level, status):
             if T is not None: features.learn_all(save, T, uid, status)
         out.append((uid, old, new, cls))
     save.reparse()
+    # The loop above writes the party byte directly. Without this line, Write to slot finds no change.
+    save.dirty = True
     save.history.append((f"recruited {len(out)} base-game unit(s) now: " + ', '.join(u[15:] for u, *_ in out)
                          + (f", level {level}" if level else ''), status))
     return out

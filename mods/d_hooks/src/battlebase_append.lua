@@ -1,11 +1,11 @@
 -- [TSMod] Batch D (Idore). Puppet Master puts the Hierophant on Idore's side.
--- Test 38b [tested]: a player-cast Puppet Master spawns UNIT_MASTER_CH_N201_2 on team 1 (enemy), AI-controlled; her own
+-- Tested in game: a player-cast Puppet Master spawns UNIT_MASTER_CH_N201_2 on team 1 (enemy), AI-controlled; her own
 -- Pull Strings puppets also join team 1. No data field sets a summon's side. The native ChangeUnitFriendlyType(unit,
 -- bool) [read, +ed7c80] writes unit data +0x104 (true -> 1, false -> 2) and, if the unit's team changed, moves it from
 -- the old team list to the new one. Shipped only in a dev script (BattleUnitTest.lua).
 -- So: units that appear during Idore's Puppet Master, or during a turn of a unit we already flipped (her Pull
 -- Strings), are flipped after the action with ChangeUnitFriendlyType(u, true).
--- Test 38c [tested]: true -> team 0 (player), AI type 0: the player controls her, no issues seen. false -> no change
+-- Tested in game: true -> team 0 (player), AI type 0: the player controls her, no issues seen. false -> no change
 -- (stays team 1). Only units that really joined team 0 count as ours, so an enemy Hierophant's puppets stay hostile.
 local TSMOD_D_PUPPET = "BATTLE_ABILITY_PUPPET_SUMMON_N206P"
 TSMOD_D_FLIPPED = {}          -- unit name -> true, for summons now on the player team this battle
@@ -80,29 +80,33 @@ function OnActiveUnit(...)
   return tsmod_d_orig_active(...)
 end
 
--- [TSMod] Cryostasis on himself (user, Test 46 round, 2026-11-22): cast on Plinius himself, the forecast shows the full
+-- [TSMod] Cryostasis on himself (user, 2026-11-22): cast on Plinius himself, the forecast shows the full
 -- heal but his HP doesn't change; on other allies the heal works and the statuses apply either way [tested]. Likely the
 -- invincibility lands first on a self-cast and the heal is dropped [inferred]. After the action, if Plinius targeted
 -- himself with Cryostasis, top his HP up directly: AddHP (+ed4430 -> +dda4c0) adds without status checks and clamps at
--- max HP (+dbc1b0) [read], so a large amount heals exactly to full.
-local TSMOD_D_PLINIUS = "UNIT_MASTER_CH_M103"
+-- max HP (+dbc1b0) [read], so a large amount heals exactly to full. Self-heal fix confirmed by players (2026-12-10).
+-- 2026-12-10 (player report): on other units the heal also sometimes doesn't happen; the statuses still apply. Cause not
+-- traced [inferred: the same ordering race]. So the top-up now covers any target: after the action, if Cryostasis was
+-- used, the unit on the target square (alive) is topped up to full. AddHP clamps, so a heal the game already did is
+-- untouched. The log line shows the HP before the top-up: below max means the game's own heal was skipped.
+-- [tested 2026-12-17: a cast on another ally logged 476 -> 560, so the game had skipped the heal and the top-up did it]
 local TSMOD_D_CRYOSTASIS = "BATTLE_ABILITY_STATUS_CURE_MAGIC_M103P"
 local tsmod_d_cryo_after = CheckTrapAndSlipAfterAction
 function CheckTrapAndSlipAfterAction(activeUnit)
   local gid = (l_SelectedAttackInfo ~= nil) and l_SelectedAttackInfo.InfoGopId or nil
-  local selfcast = false
-  if activeUnit == TSMOD_D_PLINIUS and gid == TSMOD_D_CRYOSTASIS and TSMOD_UnitAt ~= nil then
-    local ok, tgt = pcall(function() return TSMOD_UnitAt(GetAttackTargetCoordinate()) end)
-    selfcast = ok and tgt == TSMOD_D_PLINIUS
+  local tgt = nil
+  if gid == TSMOD_D_CRYOSTASIS and TSMOD_UnitAt ~= nil then
+    local ok, u = pcall(function() return TSMOD_UnitAt(GetAttackTargetCoordinate()) end)
+    if ok then tgt = u end
   end
   local r = tsmod_d_cryo_after(activeUnit)
-  if selfcast and IsBattleUnitDead(TSMOD_D_PLINIUS) == false then
-    local st = GetUnitStatus(TSMOD_D_PLINIUS)
+  if tgt ~= nil and IsBattleUnitDead(tgt) == false then
+    local st = GetUnitStatus(tgt)
     local before = st ~= nil and st.Hp or nil
-    pcall(AddHP, TSMOD_D_PLINIUS, 99999)
+    pcall(AddHP, tgt, 99999)
     pcall(RequestUpdatePlayerInfo)
-    local st2 = GetUnitStatus(TSMOD_D_PLINIUS)
-    tsmod_d_log("cryostasis self-heal", before, "->", st2 ~= nil and st2.Hp or nil)
+    local st2 = GetUnitStatus(tgt)
+    tsmod_d_log("cryostasis top-up", activeUnit, "->", tgt, before, "->", st2 ~= nil and st2.Hp or nil)
   end
   return r
 end

@@ -108,10 +108,12 @@ Requirements:
 - Python 3.11+ with `pycryptodome`.
 - [repak](https://github.com/trumank/repak) as `tools/repak/repak.exe`.
 - A Lua 5.1 compiler as `tools/lua51/luac5.1.exe`.
+- Java 8 or newer (for example Eclipse Temurin), to run unluac.
 - The game's Lua scripts, in three forms the build uses:
   - extracted from the game pak, still encrypted, into `extracted_lub/` (`python tools/tspak.py extract <game pak> extracted_lub LuaScriptBin`);
-  - decrypted with `tools/lubcrypt.py dec` (it uses the 256-byte XOR key `lub_key.bin` in the repository root);
-  - decompiled with [unluac](https://sourceforge.net/projects/unluac/) into `decompiled/`, keeping the layout below `LuaScriptBin/Src/`.
+  - decrypted into `decrypted_lub/` with `python tools/lubcrypt.py dec <in.lub> <out.luac>` (it uses the 256-byte XOR key `lub_key.bin` in the repository root);
+  - decompiled with [unluac](https://sourceforge.net/projects/unluac/) into `decompiled/`, keeping the layout below `LuaScriptBin/Src/`
+    (`java -jar unluac.jar <file.luac> > <file.lua>` per file).
     The Lua hooks are appended to these sources.
 - The game's data tables as JSON (`python tools/dump_tables.py`, into `data/tables/`) if you regenerate a recruit
   with `tools/gen_recruit.py`.
