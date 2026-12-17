@@ -102,9 +102,7 @@ def main():
         if not os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(a.pak)), 'src')):
             sys.exit('the pak must be in a build_mod.py --out folder, so check_debug.py can read its Lua sources')
         n, found = check_debug.check(os.path.dirname(os.path.abspath(a.pak)))
-        if found: sys.exit('debug code in the build (tools/check_debug.py):
-' + '
-'.join(found))
+        if found: sys.exit('debug code in the build (tools/check_debug.py):\n' + '\n'.join(found))
         print(f'check_debug: {n} Lua file(s), no debug code')
         shutil.copy2(a.pak, os.path.join(OUT, 'TSMod_P.pak'))
     deps = build_editor(os.path.join(OUT, 'SaveEditor'))
