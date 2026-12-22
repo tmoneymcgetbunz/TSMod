@@ -93,6 +93,16 @@ class Safety:
             return False
 
     @staticmethod
+    def is_save_folder(folder):
+        """True for a game SaveGames folder, or a folder that holds nothing but saves and their Steam file (a copy of one)."""
+        if Safety.is_game_save_location(os.path.join(folder, 'x')): return True
+        try:
+            files = [f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f)) and not f.endswith('.tsmod_tmp')]
+        except OSError:
+            return False
+        return bool(files) and all(f.lower().endswith('.sav') or f.lower() == 'steam_autocloud.vdf' for f in files)
+
+    @staticmethod
     def is_game_save_location(path):
         """True for a game save file name (TRIANGLE_STRATEGY-*.sav) or any path inside a game SaveGames folder: those
         must only be written by write()/restore() (lock, game check, backup, verify)."""
@@ -113,14 +123,16 @@ class Safety:
                 'You can unlock it for a single write.')
 
     # ---- backups
-    def backup(self, save_dir, reason, pin=False, keep=None):
+    def backup(self, save_dir, reason, pin=False, keep=None, only=None):
+        """Copy the files of save_dir into a new backup. `only`: just this file name. For a save opened from another place
+        (Downloads, the desktop), where the rest of the folder is not ours to copy and can be very large."""
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
         dest = os.path.join(self.backup_dir, stamp + ('-pin' if pin else ''))
         n = 1
         while os.path.exists(dest): dest = f'{dest}_{n}'; n += 1
         os.makedirs(dest)
         manifest = {'reason': reason, 'from': save_dir, 'files': {}}
-        for f in sorted(os.listdir(save_dir)):
+        for f in ([only] if only else sorted(os.listdir(save_dir))):
             src = os.path.join(save_dir, f)
             if os.path.isfile(src):
                 shutil.copy2(src, os.path.join(dest, f))
@@ -198,7 +210,8 @@ class Safety:
                 os.remove(tmp)
                 raise model.ParseError(f'the edited save does not parse: {e}') from None
             try:
-                bdir = self.backup(save_dir, f'before writing {os.path.basename(dest_path)}')
+                name = os.path.basename(dest_path)
+                bdir = self.backup(save_dir, f'before writing {name}', only=None if self.is_save_folder(save_dir) else name)
                 os.replace(tmp, dest_path)
             except BaseException:
                 if os.path.exists(tmp): os.remove(tmp)   # do not keep the temp file in the save folder after an error

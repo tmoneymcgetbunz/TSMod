@@ -204,7 +204,11 @@ def _find_flag_table(s1, start):
 
 
 def _find_sysvars(s1, flag_at):
-    """Script variables sit right before the flag table: int32 count, {FString, int32 isStr, int32|FString}."""
+    """Script variables sit right before the flag table: int32 count, {FString, int32 isStr, int32|FString}.
+
+    The value of a variable can look like the count of the ones after it (SCENARIO_ANCHOR = 21, a point in Chapter 2, is
+    followed by 20 variables), so the longest table that ends at the flag table is the real one."""
+    best = None
     for p in range(flag_at - 8, max(0, flag_at - 20000), -1):
         n = struct.unpack_from('<i', s1, p)[0]
         if not 10 <= n <= 500: continue
@@ -217,10 +221,10 @@ def _find_sysvars(s1, flag_at):
                 if is_str not in (0, 1): raise ParseError('bad isString')
                 vat = r.p; v = r.fstr() if is_str else r.i32()
                 ents.append({'name': nm, 'is_str': is_str, 'at': vat, 'end': r.p, 'value': v})
-            if r.p == flag_at:
-                return {'count_at': p, 'end': flag_at, 'entries': ents}
+            if r.p == flag_at: best = {'count_at': p, 'end': flag_at, 'entries': ents}
         except (ParseError, struct.error):
             continue
+    if best: return best
     raise ParseError('script-variable table not found')
 
 

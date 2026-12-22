@@ -3,14 +3,14 @@
 What a save holds for a recruit [read 2026-11-23]: everything is inside the character's own unit record (level,
 EXP, stats, class, learned moves, weapon, tree purchases, weapon skills, equipped accessories, squad byte end-6,
 party-state byte end-7). Outside the records the game keeps only vanilla data about them (dialogue history, outfit-set
-entries that name vanilla rows). Equipped accessories are counted in the inventory map too (owned = map count,
+entries that name vanilla rows) and the lineup of the last battle, which names the units on each deployment tile. Equipped accessories are counted in the inventory map too (owned = map count,
 equipped ones included [inferred from every count >= the units wearing it]), so removing a record leaves the item
 owned and unequipped; restoring a record into a save that owns fewer adds the missing ones.
 
 Refused: Continue saves (header byte 0x0A = 2) and any save with TSMod ids outside the recruit records (a suspended
 battle references deployed units; a crash in a test came from such state).
 """
-import base64, datetime, json, os, re
+import base64, datetime, json, os, re, struct
 
 from . import model, checks
 
@@ -47,9 +47,43 @@ def refuse_reason(save):
     recs = [(s, e) for u, s, e in save.unit_recs if u in set(recruit_ids())]
     outside = sorted({m.group().decode() for m in MOD_ID.finditer(b) if not any(s <= m.start() < e for s, e in recs)})
     if outside:
-        return (f'This save references TSMod ids outside the recruit records ({", ".join(outside[:4])}'
-                f'{" …" if len(outside) > 4 else ""}), e.g. a saved battle. Save to a slot outside battle first.')
+        # The game keeps the units of the last battle until another map loads: a save made right after a battle, before going
+        # back to the world map, still has them [read: 29 of 29 such saves were on a battle map, none on the world map].
+        return ('This save still holds the units of its last battle, and TSMod characters or moves are among them. With TSMod '
+                f'installed, load it, go to the world map and save there, then use that save. ({", ".join(outside[:3])}'
+                f'{" …" if len(outside) > 3 else ""})')
     return None
+
+
+def lineup(save):
+    """The last battle's lineup [read: SAVE_FORMAT.md]: [(entry start, end, unit id or 'None')], one entry per deployment
+    tile: int32 x, int32 y, u8 facing, name, bool. Empty if the save has none."""
+    b = bytes(save.s1); p, hi = save.units_end, save.sysvars['count_at'] - 40
+    while p < hi:
+        n = b[p]
+        if not (1 <= n <= 60 and b[p + 1:p + 4] == b'\0\0\0'): p += 1; continue
+        q, out, units = p + 4, [], 0
+        for _ in range(n):
+            if q + 22 > hi: break
+            x, y = struct.unpack_from('<ii', b, q); size = struct.unpack_from('<i', b, q + 9)[0]
+            if not (abs(x) < 1000 and abs(y) < 1000 and b[q + 8] < 32 and 5 <= size < 40): break
+            name, end = b[q + 13:q + 12 + size], q + 17 + size
+            if name != b'None' and not re.fullmatch(rb'UNIT_MASTER_CH_[A-Z0-9_]+', name): break
+            if b[q + 12 + size] or b[end - 4:end] not in (b'\0\0\0\0', b'\1\0\0\0'): break
+            units += name != b'None'; out.append((q, end, name.decode())); q = end
+        if len(out) == n and units: return out
+        p += 1
+    return []
+
+
+def clear_lineup(save, uids):
+    """Empty the lineup places of these units the way the game writes an empty place (name None, flag 0)."""
+    done = 0
+    for st, en, uid in reversed(lineup(save)):
+        if uid in uids:
+            save.s1[st + 9:en] = model.fstring('None') + b'\0\0\0\0'; done += 1
+    if done: save.reparse(); save.dirty = True
+    return done
 
 
 def equipped_accessories(rec):
@@ -103,6 +137,7 @@ def remove(save, uids, status):
     for uid in uids:
         if uid in save.unit_ids():
             save.remove_unit_record(uid, status); done.append(uid)
+    clear_lineup(save, set(done))
     return done
 
 

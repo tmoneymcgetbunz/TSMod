@@ -54,6 +54,20 @@ def learn_all(save, T, uid, status):
         save.add_learned(uid, a, p, status)
 
 
+def recruits_missing(save, T):
+    """[(uid, [(level, ability, passive)])] for every TSMod recruit in the save that lacks moves its classes grant at or below
+    its level. Recruits added by editor versions up to 1.0.2 got one starting move, and levelling up only teaches the moves
+    above the old level, so their other level 1 moves never came."""
+    from . import recruit_tools
+    out = [(u, learn_qualified(save, T, u)) for u in recruit_tools.in_save(save)]
+    return [(u, m) for u, m in out if m]
+
+
+def teach_recruits(save, T, status):
+    for uid, moves in recruits_missing(save, T):
+        for _, a, p in moves: save.add_learned(uid, a, p, status)
+
+
 def promote_targets(T, job):
     r = T.row('GOP_Battle_Job', job) or {}
     return [r[f] for f in ('JobTypeAfter1', 'JobTypeAfter2', 'JobTypeAfter3') if r.get(f) and r[f] != 'None']
@@ -126,6 +140,9 @@ def set_order(save, order, value, flag, status):
 
 
 # ---------------------------------------------------------------------------------------------------- recruits
+RECORD_VERSION = 57          # save format of recruit_records.json (Steam v1.1.0)
+
+
 def recruit_templates():
     return json.load(open(os.path.join(HERE, 'recruit_records.json')))['records']
 
@@ -160,8 +177,10 @@ def add_recruit(save, T, uid, status):
         elif o.startswith('BATTLE_UNITPARAM_'): repl[o] = f'BATTLE_UNITPARAM_CH_{cid}_PARTY'
     plan = {p[0]: p for p in recruit_plan(save, T)}
     first = plan[uid][4] if uid in plan else None
+    # The records hold every starting move the game gives at New Game. Only a move the installed TSMod no longer has is
+    # swapped for the class's first one (an unknown id crashes the load).
     for o in old:
-        if o.startswith('BATTLE_ABILITY_') and first: repl[o] = first
+        if o.startswith('BATTLE_ABILITY_') and first and o not in T.all_ids and o not in checks.VANILLA_ORPHANS: repl[o] = first
     for o, n in repl.items():
         if o != n: rec = rec.replace(model.fstring(o), model.fstring(n))
     # Party state (record end -7: 0 never joined, 1 in party, 2 left; SAVE_FORMAT.md). Always add the recruit as never
@@ -240,7 +259,8 @@ def compare(a, b, T=None):
         for x in sorted(oa - ob): out.append(('Units', f'{nm(u)}: record', nm(x), '—'))
         for x in sorted(ob - oa): out.append(('Units', f'{nm(u)}: record', '—', nm(x)))
         if ia['bytes'] != ib['bytes']: out.append(('Units', f'{nm(u)}: record size', ia['bytes'], ib['bytes']))
-    for ma, mb in zip(a.parts['maps'], b.parts['maps']):
+    other = {m['label']: m for m in b.parts['maps']}                 # by name: older saves have fewer lists
+    for ma, mb in [(m, other[m['label']]) for m in a.parts['maps'] if m['label'] in other]:
         da = {k: v for k, _, v in ma['entries']}; db = {k: v for k, _, v in mb['entries']}
         for k in sorted(set(da) | set(db)):
             if da.get(k) != db.get(k): out.append((f'Items: {ma["label"]}', nm(k), da.get(k, '—'), db.get(k, '—')))

@@ -51,7 +51,7 @@ first. Before every write it backs up the whole save folder, and it won't write 
   promote and demote; un-buy weapon-tree nodes; export a unit to a file and import it into another save; copy a unit
   from another save; **Recruit base-game characters**, which puts base-game characters your run never recruited in
   the party now, the way the game's own late recruits join.
-- **Recruits:** add the TSMod recruits to any save; remove them; back up and restore a recruit; pick each recruit's
+- **Recruits:** add the TSMod recruits to any save; teach them any moves they're missing; remove them; back up and restore a recruit; pick each recruit's
   Golden route squad; **Scrub TSMod data**, which removes everything TSMod added to a save, as a way back to the unmodded game (not yet proven in game).
 - **Items and shop:** counts of items, materials, medals and accessories; set shop stock, or restock everything sold out.
 - **Quietus and unlocks:** Quietus orders, mental mock battles and character-story episodes.
@@ -82,6 +82,7 @@ save that then needs the pak on every PC you play on.
 
 ## Good to know
 - Needs the current Steam version of the game (v1.1.0). Older versions of the game aren't supported.
+- Works in every game language: the mod's own names and texts use the game's translation where one exists, and English otherwise.
 - Only one TSMod pak at a time; don't rename it (the `_P` suffix makes the game load it as a patch).
 - A save that contains the recruits needs the pak installed to load. Don't remove the pak while you play such a save.
 - To uninstall, delete `TSMod_P.pak` and play saves made before installing (or a backup).

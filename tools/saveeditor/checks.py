@@ -150,6 +150,14 @@ def report(save, T):
         if len(info['learned']) > SHOWN_LEARNED:
             out.append(Finding(RISKY, 'Units', T.name_of(uid),
                                f"{len(info['learned'])} learned moves: the game shows only the first {SHOWN_LEARNED}"))
+    # recruits without a starting move (added by an older editor): one entry for all of them
+    if T.mod_paks:
+        from . import features
+        lack = [(u, m) for u, m in features.recruits_missing(save, T) if any(lv <= 1 for lv, _, _ in m)]
+        if lack:
+            names = ', '.join(T.name_of(u) for u, _ in lack[:4]) + (f' and {len(lack) - 4} more' if len(lack) > 4 else '')
+            out.append(Finding(RISKY, 'Units', 'TSMod recruits', f'{names}: starting moves are missing',
+                               lambda: features.teach_recruits(save, T, SAFE), 'Teach missing moves'))
     # gold and inventory
     s, m = gold_status(save.gold)
     if s != SAFE: out.append(Finding(s, 'Overview', 'Gold', f'{save.gold:,}: {m}'))

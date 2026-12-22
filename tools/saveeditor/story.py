@@ -162,6 +162,53 @@ def icon_lists(s1):
     return [(c, e, n) for c, e, n in runs if struct.unpack_from('<i', b, c)[0] == len(n)]
 
 
+def worldmap_state(save):
+    """The world map's block in s1, which ends exactly where the script variables start: {'icons', 'icons2': marker names,
+    'next_marker', 'next_scene', 'next_flag', and (start, end) byte ranges in 'at'}. None if the save has no such block.
+
+    Layout [read; one match on 137 of 137 saves]: int32 x2, names 'icons' (the markers of the last map visit), vec3, u8, int32,
+    name, u8, records {40-byte transform, u8, int32 list}, names 'icons2' (the markers to show now), name next_marker, string
+    next_scene, bool, bool next_flag. A save made between two story points has icons2 empty and next_marker or next_scene set:
+    the map then goes straight on to that marker or scene [read: exe +114cd3e; the game's own reset is +11405d0]."""
+    from .model import R, ParseError
+    b = bytes(save.s1); end = save.sysvars['count_at']
+
+    def parse(p):
+        r = R(b, p, end); at = {}
+
+        def names(key):
+            st = r.p
+            v = [r.fstr() for _ in range(r.count(5000))]
+            at[key] = (st, r.p)
+            if not all(x.startswith('WORLD_ICON_') for x in v): raise ParseError('not markers')
+            return v
+
+        def name():
+            v = r.fstr()
+            if not re.fullmatch(r'[A-Za-z0-9_]+', v): raise ParseError('not a name')
+            return v
+        r.i32(); r.i32()
+        d = {'at': at, 'icons': names('icons')}
+        for _ in range(3):
+            if not abs(r.f32()) < 1e6: raise ParseError('not a position')
+        r.u8(); r.i32(); name(); r.u8()
+        for _ in range(r.count(200)):
+            r.need(41); r.p += 41
+            for _ in range(r.count(1000)): r.i32()
+        d['icons2'] = names('icons2')
+        st = r.p; d['next_marker'] = name(); at['next_marker'] = (st, r.p)
+        st = r.p; d['next_scene'] = r.fstr(); at['next_scene'] = (st, r.p)
+        r.boolean(); st = r.p; d['next_flag'] = r.boolean(); at['next_flag'] = (st, r.p)
+        if r.p != end: raise ParseError('does not end at the script variables')
+        return d
+    for p in range(max(0, end - 20000), end - 40):
+        try:
+            return parse(p)
+        except (ParseError, struct.error, UnicodeDecodeError):
+            continue
+    return None
+
+
 def warp_plan(save, index, T=None):
     """What the warp would change, without changing anything. Raises ValueError if the target can't be used."""
     A = anchors()
@@ -189,8 +236,8 @@ def warp_plan(save, index, T=None):
 
     follow = [f['icon'] for f in _data().get('follow_markers', []) if f['lo'] <= index <= f['hi']]
     new_story = list(points()[target]['icons']) + follow
-    lists = icon_lists(save.s1)
-    if not lists: raise ValueError("the save's world-map marker lists weren't found")
+    wm = worldmap_state(save)
+    if not wm: raise ValueError("this save has no world-map data yet, so it can't be moved. Reach the world map once, then save")
 
     ends = _data().get('icon_end_flags', {})
     before_icons = {i for a in before for i in points().get(a, {}).get('icons', [])}
@@ -212,7 +259,7 @@ def warp_plan(save, index, T=None):
     from .checks import RISKY, DANGER
     status = RISKY if direction in ('back', 'same point') else DANGER
     return {'index': index, 'target': target, 'current': cur, 'direction': direction, 'status': status,
-            'markers': new_story, 'lists': len(lists), 'flags_off': sorted(flags_off), 'title': title}
+            'markers': new_story, 'pending': wm['next_marker'] != 'None' or bool(wm['next_scene']), 'flags_off': sorted(flags_off), 'title': title}
 
 
 def set_preview_title(save, title_id, subtitle_id):
@@ -254,10 +301,15 @@ def set_position(save, index, status, T=None):
     for nm in plan['flags_off']:
         at, _ = save.flag(nm); save.s1[at:at + 4] = b'\x00\x00\x00\x00'
     story_icons = {i for p in points().values() for i in p['icons']} | {f['icon'] for f in _data().get('follow_markers', [])}
-    for k in range(plan['lists']):
-        c, e, names = icon_lists(save.s1)[k]
-        new = plan['markers'] + [n for n in names if n not in story_icons]
-        save.s1[c:e] = struct.pack('<i', len(new)) + b''.join(model.fstring(n) for n in new)
+    # Both marker lists, and nothing left queued: a save made between two story points has the second list empty and the next
+    # marker or scene waiting, which the map would open instead of showing the new markers.
+    wm = worldmap_state(save)
+    others = [n for n in (wm['icons2'] or wm['icons']) if n not in story_icons]
+    new = plan['markers'] + others
+    packed = struct.pack('<i', len(new)) + b''.join(model.fstring(n) for n in new)
+    for key, val in (('next_flag', struct.pack('<i', 0)), ('next_scene', struct.pack('<i', 0)),
+                     ('next_marker', model.fstring('None')), ('icons2', packed), ('icons', packed)):       # last to first
+        st, en = wm['at'][key]; save.s1[st:en] = val
     save.reparse()
     for k in RESUME_VARS:
         try:

@@ -88,10 +88,11 @@ def apply_dt_edits(edits, stage):
         # string fields (size-changing) are applied structurally too
         _, rows0 = dtparse.parse_bytes(ua, ue)
         str_edits = [e for e in tedits if 'field' in e and rows0[e['row']][e['field']]['t'] == 'StrProperty']
+        other_lang = '/Text/' in table and '/Text/en/' not in table      # copies made by lang_fill: one summary line is enough
         for e in str_edits:
-            old = rows0[e['row']][e['field']]['v']
-            ua, ue = uasset_edit.set_str(ua, ue, e['row'], e['field'], e['value'])
-            print(f"  {table.split('/')[-1]}[{e['row']}].{e['field']}: {old!r} -> {e['value']!r}")
+            if other_lang: continue
+            print(f"  {table.split('/')[-1]}[{e['row']}].{e['field']}: {rows0[e['row']][e['field']]['v']!r} -> {e['value']!r}")
+        if str_edits: ua, ue = uasset_edit.set_strs(ua, ue, {(e['row'], e['field']): e['value'] for e in str_edits})
         open(base + '.uasset', 'wb').write(ua); open(base + '.uexp', 'wb').write(ue)
         tedits = [e for e in tedits if 'add_row' not in e and 'add_rows' not in e and e not in str_edits]
         names, rows = dtparse.parse(base + '.uasset')
@@ -190,6 +191,8 @@ def main(mod_dirs, name=None, out_dir=None):
     for target in sorted(set(full) | set(appends)):
         base = full.get(target) or os.path.join(DECOMPILED, *target.split('/')) + '.lua'
         build_lua(target, base, appends.get(target, []), build, stage)
+    import lang_fill, tspak                   # the English text also goes into the other languages' tables
+    dt = dt + lang_fill.expand(dt, tspak.Pak(GAME_PAK))
     apply_dt_edits(dt, stage)
     if clones:                                # renamed sprite asset copies (tools/sprite_clone.py)
         import sprite_clone

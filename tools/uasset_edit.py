@@ -237,6 +237,27 @@ def set_str(ua, uexp, row, field, value):
     return ua2, out
 
 
+def set_strs(ua, uexp, values):
+    """Set many StrProperty values at once: values = {(row, field): text}. Same result as set_str one by one, in one pass."""
+    import dtparse
+    f = read_summary(ua)
+    _, rows = dtparse.parse_bytes(ua, uexp)
+    out, d = bytearray(uexp), 0
+    for (row, field), value in sorted(values.items(), key=lambda kv: -rows[kv[0][0]][kv[0][1]]['off']):   # last first: offsets stay valid
+        prop = rows[row][field]
+        assert prop['t'] == 'StrProperty', f'{row}.{field} is {prop["t"]}'
+        off, size = prop['off'], prop['size']; new = _fstring(value)
+        assert struct.unpack_from('<i', out, off - 9)[0] == size, 'tag layout not as expected'
+        out[off:off + size] = new; struct.pack_into('<i', out, off - 9, len(new)); d += len(new) - size
+    ua2 = bytearray(ua); ex = read_exports(ua, f); assert len(ex) == 1
+    struct.pack_into('<q', ua2, ex[0]['pos'] + 28, ex[0]['SerialSize'] + d)
+    _, p, _ = f['BulkDataStartOffset']; struct.pack_into('<q', ua2, p, f['BulkDataStartOffset'][0] + d)
+    ua2, out = bytes(ua2), bytes(out)
+    _, rows2 = dtparse.parse_bytes(ua2, out)
+    assert len(rows2) == len(rows) and all(rows2[r][c]['v'] == v for (r, c), v in values.items())
+    return ua2, out
+
+
 def add_rows(ua, uexp, specs, self_field='SelfId'):
     """Bulk-append rows. specs = [(src_row, new_row, {field: value})]; values for Float/Int/Bool/Name/Enum
     properties are patched inside the copied bytes (same size). Returns (ua2, uexp2)."""

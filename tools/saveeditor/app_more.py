@@ -41,7 +41,7 @@ class MoreTabs:
         e.bind('<KeyRelease>', lambda ev: self.show_shop())
         self.shop_zero = tk.BooleanVar(); ttk.Checkbutton(q, text='sold out only', variable=self.shop_zero, command=self.show_shop).pack(side='left')
         ttk.Button(q, text='Restock all sold-out…', command=self.restock_all).pack(side='right')
-        fr, self.shop_tv = self._tree(f, ('', 'Item', 'Id', 'Stock', 'Status'), (24, 280, 360, 70, 120), height=22)
+        fr, self.shop_tv = self._tree(f, ('', 'Item', 'Id', 'Stock', 'Status'), (24, 280, 360, 70, 120), height=6)
         fr.pack(fill='both', expand=True)
         self.shop_tv.bind('<Double-1>', lambda e: self.edit_stock())
 
@@ -49,7 +49,7 @@ class MoreTabs:
         f = self.tabs['Quietus']
         ttk.Label(f, text="Quietus orders the save knows about. Double-click to add or toggle one. Changes are Risky: "
                           "they're normally earned through the story.").pack(anchor='w')
-        fr, self.ord_tv = self._tree(f, ('', 'Quietus', 'Id', 'In save', 'Value', 'Flag'), (24, 260, 330, 70, 60, 60), height=22)
+        fr, self.ord_tv = self._tree(f, ('', 'Quietus', 'Id', 'In save', 'Value', 'Flag'), (24, 260, 330, 70, 60, 60), height=6)
         fr.pack(fill='both', expand=True, pady=6)
         self.ord_tv.bind('<Double-1>', lambda e: self.edit_order())
 
@@ -65,7 +65,7 @@ class MoreTabs:
         ttk.Label(q, text='Filter').pack(side='left')
         self.cmp_q = tk.StringVar(); e = ttk.Entry(q, textvariable=self.cmp_q, width=30); e.pack(side='left', padx=6)
         e.bind('<KeyRelease>', lambda ev: self.show_compare())
-        fr, self.cmp_tv = self._tree(f, ('Area', 'Item', 'A (open save)', 'B'), (150, 360, 260, 260), height=22)
+        fr, self.cmp_tv = self._tree(f, ('Area', 'Item', 'A (open save)', 'B'), (150, 360, 260, 260), height=6)
         fr.pack(fill='both', expand=True, pady=4)
         self.cmp_rows = []
 
@@ -135,9 +135,12 @@ class MoreTabs:
     def add_recruits(self):
         if not self.save or not self.T: return
         if not self.T.mod_paks: messagebox.showinfo(APP, 'No TSMod pak is installed, so there are no recruits to add.'); return
+        if self.save.version != F.RECORD_VERSION:
+            messagebox.showinfo(APP, 'This save comes from another version of the game than the recruits are made for. Load it in '
+                                     'the current version of the game, save it there, then add the recruits.'); return
         plan = F.recruit_plan(self.save, self.T)
         if not plan: messagebox.showinfo(APP, 'This save already has every TSMod recruit.'); return
-        names = '\n'.join(f'  {p[1]}  ({self.T.name_of(p[2])}, {self.T.name_of(p[3])})' for p in plan)
+        names = '  ' + ', '.join(p[1] for p in plan)
         if not messagebox.askyesno(APP, f'Add {len(plan)} recruit(s) to this save?\n\n{names}\n\n'
                                         'Your save folder is backed up first. In game, they join your party at the next '
                                         'story scene or world-map visit (once Anna has joined, after the Chapter 1 battle), '
@@ -147,6 +150,21 @@ class MoreTabs:
         def go():
             for p in plan: F.add_recruit(self.save, self.T, p[0], RISKY)
         self.edit(RISKY, 'adds unit records', go)
+
+    def teach_recruits(self):
+        """Every TSMod recruit learns the moves their classes grant at or below their level."""
+        if not self.save or not self.T: return
+        if not R.in_save(self.save): messagebox.showinfo(APP, 'This save has no TSMod recruits.'); return
+        plan = F.recruits_missing(self.save, self.T)
+        if not plan: messagebox.showinfo(APP, 'Every TSMod recruit already knows all the moves their classes grant at their level.'); return
+        lines = self.short_list([f"{self.T.name_of(u)}: {', '.join(self.T.name_of(a) for _, a, _ in m)}" for u, m in plan], most=20)
+        over = [u for u, m in plan if len(self.save.unit_info(u)['learned']) + len(m) > checks.SHOWN_LEARNED]
+        st, why = ((RISKY, f'some recruits end up with more than {checks.SHOWN_LEARNED} moves: the game shows only the first '
+                           f'{checks.SHOWN_LEARNED}') if over else (SAFE, ''))
+        if not messagebox.askyesno(APP, f'Teach {len(plan)} recruit(s) the moves they are missing?\n\n{lines}\n\n'
+                                        'Nothing is written until Write to slot.'): return
+        if self.edit(st, why, lambda: F.teach_recruits(self.save, self.T, st)):
+            self.status.configure(text=f'Taught {sum(len(m) for _, m in plan)} move(s) to {len(plan)} recruit(s).')
 
     def recruit_base_game(self):
         """Put the base-game characters this run never recruited in the party now, without moving the story
@@ -185,6 +203,14 @@ class MoreTabs:
     # Remove / back up / restore / scrub (recruit_tools). Remove, restore and scrub
     # edit the open save in memory like every other edit (Write to slot writes it, after a full backup); back up
     # writes .tsrecruit files only.
+    def _wrapped_check(self, parent, text, var, width=560):
+        """A check box whose text wraps (ttk's can't), so a long text never makes the window wider than the screen."""
+        f = ttk.Frame(parent)
+        ttk.Checkbutton(f, variable=var).pack(side='left', anchor='n')
+        lb = ttk.Label(f, text=text, wraplength=width, justify='left'); lb.pack(side='left')
+        lb.bind('<Button-1>', lambda e: var.set(not var.get()))
+        return f
+
     def _recruit_checklist(self, title, intro, uids, preselect=True, extra=None):
         """A modal checklist of recruits (names, level, class). Returns (picked ids, extra checkbox value) or None."""
         win = tk.Toplevel(self.root); win.title(title); win.transient(self.root); win.grab_set()
@@ -202,7 +228,7 @@ class MoreTabs:
         ttk.Button(bb, text='All', command=lambda: lb.select_set(0, 'end')).pack(side='left')
         ttk.Button(bb, text='None', command=lambda: lb.select_clear(0, 'end')).pack(side='left', padx=4)
         xv = tk.BooleanVar(value=True)
-        if extra: ttk.Checkbutton(body, text=extra, variable=xv).pack(anchor='w', pady=(6, 0))
+        if extra: self._wrapped_check(body, extra, xv).pack(anchor='w', pady=(6, 0))
         res = {}
         def ok(): res['v'] = ([uids[i] for i in lb.curselection()], xv.get()); win.destroy()
         fb = ttk.Frame(body); fb.pack(fill='x', pady=(8, 0))
@@ -232,9 +258,8 @@ class MoreTabs:
         ttk.Button(bb, text='All', command=lambda: lb.select_set(0, 'end')).pack(side='left')
         ttk.Button(bb, text='None', command=lambda: lb.select_clear(0, 'end')).pack(side='left', padx=4)
         dumps = tk.BooleanVar(value=True)
-        ttk.Checkbutton(body, variable=dumps, text='Include the crash dumps (UE4Minidump.dmp, about 0.3 MB each). They '
-                        'help find the cause, but hold a snapshot of the game\'s memory and can\'t be cleaned.'
-                        ).pack(anchor='w', pady=(6, 0))
+        self._wrapped_check(body, 'Include the crash dumps (UE4Minidump.dmp, about 0.3 MB each). They help find the cause, but '
+                            'hold a snapshot of the game\'s memory and can\'t be cleaned.', dumps).pack(anchor='w', pady=(6, 0))
         res = {}
         def ok():
             res['v'] = [crashes[i] for i in lb.curselection()]; win.destroy()
@@ -309,7 +334,7 @@ class MoreTabs:
             st, msg = R.restore_check(self.save, self.T, d)
             worst = checks.worst([worst, st])
             items.append((d, f"{d['name']}  Lv {d['level']}  {d['class']}  (from {d['source'] or '?'}, {d['date']}): {msg}"))
-        lines = '\n'.join('  ' + t for _, t in items)
+        lines = self.short_list([t for _, t in items])
         if not messagebox.askyesno(APP, f'Restore {len(items)} character(s)?\n\n{lines}\n\nWorst rating: {LABELS[worst]}. '
                                         'An equipped accessory comes with its character (added to the inventory if this '
                                         'save owns fewer). Nothing is written until Write to slot.',
@@ -319,7 +344,7 @@ class MoreTabs:
         def go():
             for d, _ in items: notes.extend(R.restore(self.save, d, worst))
         if self.edit(worst, f'restore {len(items)} recruit record(s)', go) and notes:
-            messagebox.showinfo(APP, 'Restored. Inventory adjusted:\n' + '\n'.join(notes))
+            messagebox.showinfo(APP, 'Restored. Inventory adjusted:\n' + self.short_list(notes))
 
     def scrub_tsmod(self):
         if not self.save or self._refused(): return
@@ -462,12 +487,12 @@ class MoreTabs:
 
 
     # ------------------------------------------------------------------------------------------ weapon tree (Units)
-    def _unit_tree_panel(self, parent, row):
-        ttk.Label(parent, text="Weapon tree: bought nodes (buy new ones in the game; un-buying refunds nothing)",
-                  style='Small.TLabel').grid(row=row, column=0, columnspan=6, sticky='w', pady=(6, 0))
-        f = ttk.Frame(parent); f.grid(row=row + 1, column=0, columnspan=6, sticky='we')
-        fr, self.node_tv = self._tree(f, ('Node', 'Id'), (240, 380), height=4)
-        fr.pack(side='left', fill='x', expand=True)
+    def _unit_tree_panel(self, parent):
+        ttk.Label(parent, text='Bought nodes. Buy new ones in the game; un-buying refunds nothing.',
+                  style='Small.TLabel').pack(anchor='w')
+        f = ttk.Frame(parent); f.pack(fill='both', expand=True)
+        fr, self.node_tv = self._tree(f, ('Node', 'Id'), (240, 380), height=3)
+        fr.pack(side='left', fill='both', expand=True)
         ttk.Button(f, text='Un-buy', command=self.unbuy).pack(side='left', padx=6, anchor='n')
 
     def show_unit_tree(self, uid):
@@ -498,11 +523,11 @@ class MoreTabs:
                           'flags, so changes are Risky. Double-click a column value to toggle it.').pack(anchor='w')
         pw = ttk.Panedwindow(f, orient='horizontal'); pw.pack(fill='both', expand=True, pady=6)
         a = ttk.Frame(pw); pw.add(a, weight=3)
-        fr, self.mb_tv = self._tree(a, ('Mock battle', 'Chapter', 'Normal', 'Hard'), (300, 70, 70, 70), height=24)
+        fr, self.mb_tv = self._tree(a, ('Mock battle', 'Chapter', 'Normal', 'Hard'), (300, 70, 70, 70), height=6)
         fr.pack(fill='both', expand=True)
         self.mb_tv.bind('<Double-1>', self.toggle_mock)
         b = ttk.Frame(pw); pw.add(b, weight=2)
-        fr, self.cs_tv = self._tree(b, ('Character story', 'Episode', 'Done'), (200, 120, 60), height=24)
+        fr, self.cs_tv = self._tree(b, ('Character story', 'Episode', 'Done'), (200, 120, 60), height=6)
         fr.pack(fill='both', expand=True)
         self.cs_tv.bind('<Double-1>', lambda e: self.toggle_story_flag(self.cs_tv))
 

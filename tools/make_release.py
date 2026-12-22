@@ -2,6 +2,8 @@
 
   python tools/make_release.py --version 1.0.2 --pak build/TSMod_P.pak
   python tools/make_release.py --version 1.0.2 --editor-only   (refresh only SaveEditor/, keep the pak that is there)
+  Add --nexus to also write release/nexus/TSMod_v<version>.zip (pak + README, nothing else) and
+  release/nexus/TSMod_SaveEditor_v<version>.zip (the same editor without .bat and .sh files: started from a .pyw).
 
 Contents:
   TSMod_P.pak                    the release pak (copied from --pak)
@@ -14,7 +16,7 @@ Contents:
 Writes only under release/. In the zip, the .sh and .bat launchers get the Unix mode 755 and the other files 644.
 Thus the launchers can run after an unzip on Linux and Steam Deck.
 """
-import argparse, hashlib, os, re, shutil, sys, zipfile
+import argparse, ast, hashlib, os, re, shutil, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, 'tools')
@@ -51,25 +53,104 @@ SH = '#!/bin/sh\n# Starts the TSMod Save Editor (tools/saveeditor/TSModSaveEdito
      'exec sh "$(cd "$(dirname "$0")" && pwd)/tools/saveeditor/TSModSaveEditor.sh" "$@"\n'
 
 
-def build_editor(dst):
+# The Nexus editor's only launcher. It must still parse on an old Python 3, so that the message can show.
+PYW = '''"""Starts the TSMod Save Editor. Windows: double-click this file. Linux / Steam Deck: python3 "TSMod Save Editor.pyw" in a terminal."""
+import os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, 'tools'))
+
+
+def stop(text):
+    try:
+        import tkinter
+        from tkinter import messagebox
+        root = tkinter.Tk()
+        root.withdraw()
+        messagebox.showerror('TSMod Save Editor', text)
+    except Exception:
+        print(text)
+    sys.exit(1)
+
+
+if sys.version_info < (3, 11):
+    stop('The TSMod Save Editor needs Python 3.11 or newer. This is Python ' + sys.version.split()[0] + '. A newer one is free at python.org.')
+if not os.path.isdir(os.path.join(HERE, 'tools', 'saveeditor')):
+    stop('The tools folder is missing. Unzip the whole download first, then start this file from the unzipped folder.')
+try:
+    import tkinter
+except ImportError:
+    stop('This Python has no Tk. On Linux, install the python3-tk package.')
+from saveeditor.app import main
+main()
+'''
+LAUNCHERS = {'TSModSaveEditor.bat', 'TSModSaveEditor.sh', 'TSModSaveEditor.pyw', 'pycheck.py'}
+START_NEXUS = '''## Start it
+Needs Python 3.11 or newer with Tk.
+- **Windows:** install Python from python.org if you don't have it, then double-click `TSMod Save Editor.pyw`. If Windows
+  asks which program to use, pick Python. If nothing opens: click the folder window's address bar, type `cmd`, press
+  Enter, then type `py "TSMod Save Editor.pyw"` and press Enter.
+- **Steam Deck (Desktop Mode) and Linux:** open a terminal in this folder and run `python3 "TSMod Save Editor.pyw"`.
+'''
+
+
+def nexus_readme(text, version):
+    """README.txt for the Nexus files, where the editor is a separate download."""
+    a, b = text.index('SAVE EDITOR (folder SaveEditor)'), text.index('Turn off Steam Cloud for the game before editing saves')
+    text = text[:a] + '''SAVE EDITOR (separate download)
+Get "TSMod Save Editor" from the optional files on the mod page and unzip it anywhere. It needs Python 3.11 or newer.
+Windows: install Python from python.org if you don't have it, then double-click "TSMod Save Editor.pyw". If Windows
+  asks which program to use, pick Python. If nothing opens: click the folder window's address bar, type cmd, press
+  Enter, then type  py "TSMod Save Editor.pyw"  and press Enter.
+Steam Deck / Linux (Desktop Mode): open a terminal in that folder and run
+  python3 "TSMod Save Editor.pyw"
+'''.replace('\n', '\r\n' if '\r\n' in text else '\n') + text[b:]
+    old = 'SaveEditor\\tools\\saveeditor\\README.md'
+    assert text.count(old) == 1
+    return text.replace(old, "tools\\saveeditor\\README.md in the editor's folder")
+
+
+def make_nexus(out, version):
+    base = os.path.join(RELEASE, 'nexus'); mod, ed = f'TSMod_v{version}', f'TSMod_SaveEditor_v{version}'
+    for n in (mod, ed):
+        shutil.rmtree(os.path.join(base, n), ignore_errors=True)
+    os.makedirs(os.path.join(base, mod))
+    shutil.copy2(os.path.join(out, 'TSMod_P.pak'), os.path.join(base, mod, 'TSMod_P.pak'))
+    text = nexus_readme(open(os.path.join(out, 'README.txt'), encoding='utf-8', newline='').read(), version)
+    build_editor(os.path.join(base, ed), scripts=False)
+    for n in (mod, ed):
+        open(os.path.join(base, n, 'README.txt'), 'w', encoding='utf-8', newline='').write(text)
+        zip_folder(os.path.join(base, n), os.path.join(base, n + '.zip'), n, unix=False)
+        print(f'{os.path.join(base, n + ".zip")}: {os.path.getsize(os.path.join(base, n + ".zip")):,} bytes')
+
+
+def build_editor(dst, scripts=True):
     if os.path.isdir(dst): shutil.rmtree(dst)
     se_src, se_dst = os.path.join(TOOLS, 'saveeditor'), os.path.join(dst, 'tools', 'saveeditor')
     for base, dirs, files in os.walk(se_src):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         rel = os.path.relpath(base, se_src)
         for f in files:
-            if f in SKIP_FILES or f.endswith('.pyc'): continue
+            if f in SKIP_FILES or f.endswith('.pyc') or (not scripts and f in LAUNCHERS): continue
             os.makedirs(os.path.join(se_dst, rel), exist_ok=True)
             shutil.copy2(os.path.join(base, f), os.path.join(se_dst, rel, f))
     deps = editor_deps()
     for m in deps:
         shutil.copy2(os.path.join(TOOLS, m + '.py'), os.path.join(dst, 'tools', m + '.py'))
-    open(os.path.join(dst, 'TSMod Save Editor.bat'), 'w', newline='').write(BAT)
-    open(os.path.join(dst, 'TSMod Save Editor.sh'), 'w', newline='\n').write(SH)
+    if scripts:
+        open(os.path.join(dst, 'TSMod Save Editor.bat'), 'w', newline='').write(BAT)
+        open(os.path.join(dst, 'TSMod Save Editor.sh'), 'w', newline='\n').write(SH)
+    else:
+        ast.parse(PYW)                                      # a launcher that doesn't parse must not ship
+        open(os.path.join(dst, 'TSMod Save Editor.pyw'), 'w', encoding='utf-8', newline='\n').write(PYW)
+        p = os.path.join(se_dst, 'README.md'); s = open(p, encoding='utf-8', newline='').read().replace('\r\n', '\n')
+        a, b = s.index('## Start it'), s.index('  - The editor finds the game and its saves in every Steam library')
+        c = s.index('- Without a launcher:'); d = s.index('\n', c) + 1
+        open(p, 'w', encoding='utf-8', newline='\n').write(s[:a] + START_NEXUS + s[b:c] + s[d:])
     return deps
 
 
-def zip_folder(folder, zpath, top):
+def zip_folder(folder, zpath, top, unix=True):
     """Writes each file of `folder` into `zpath` below the folder name `top`, with Unix modes.
 
     `zipfile` on Windows writes no Unix mode. Then an unzip on Linux gives files that cannot run.
@@ -81,8 +162,11 @@ def zip_folder(folder, zpath, top):
                 p = os.path.join(base, f)
                 info = zipfile.ZipInfo.from_file(p, os.path.join(top, os.path.relpath(p, folder)).replace(os.sep, '/'))
                 mode = 0o755 if f.endswith(('.sh', '.bat')) else 0o644
-                info.external_attr = (0o100000 | mode) << 16
-                info.create_system = 3                      # Unix, so that unzip reads the mode
+                if unix:
+                    info.external_attr = (0o100000 | mode) << 16
+                    info.create_system = 3                  # Unix, so that unzip reads the mode
+                else:
+                    info.external_attr, info.create_system = 0x20, 0      # like Windows' own ZIP
                 info.compress_type = zipfile.ZIP_DEFLATED
                 with open(p, 'rb') as src:
                     z.writestr(info, src.read())
@@ -92,6 +176,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--version', required=True, help='the release version, for example 1.0.2')
     ap.add_argument('--pak'); ap.add_argument('--editor-only', action='store_true')
+    ap.add_argument('--nexus', action='store_true', help='also write the two Nexus Mods zips')
     a = ap.parse_args()
     OUT = os.path.join(RELEASE, f'TSMod_v{a.version}')
     os.makedirs(OUT, exist_ok=True)
@@ -109,6 +194,7 @@ def main():
     if not os.path.isfile(os.path.join(OUT, 'README.txt')): sys.exit(f'{OUT}{os.sep}README.txt is missing')
     zpath = OUT + '.zip'
     zip_folder(OUT, zpath, os.path.basename(OUT))
+    if a.nexus: make_nexus(OUT, a.version)
     pak = os.path.join(OUT, 'TSMod_P.pak')
     h = hashlib.sha256(open(pak, 'rb').read()).hexdigest().upper() if os.path.isfile(pak) else 'none'
     print(f'editor deps: {", ".join(deps)}')

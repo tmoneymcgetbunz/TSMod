@@ -96,20 +96,20 @@ class App(MoreTabs):
         self.game_lbl = ttk.Label(top, text=''); self.game_lbl.grid(row=0, column=3, padx=(16, 0), sticky='w')
         self.lock_lbl = ttk.Label(top, text='', foreground=COLORS[RISKY]); self.lock_lbl.grid(row=0, column=4, padx=8, sticky='w')
 
+        # The status bar is packed before the tabs: on a short screen (Steam Deck) the tabs shrink, not the bar.
+        sb = ttk.Frame(self.root, padding=(8, 2)); sb.pack(side='bottom', fill='x')
+        self.status = ttk.Label(sb, text='Loading game data… (the first start takes about a minute)'); self.status.pack(side='left')
+        leg = ttk.Frame(sb); leg.pack(side='right')
+        for s in (SAFE, RISKY, DANGER):
+            ttk.Label(leg, text=f'{DOT} {LABELS[s]}', foreground=COLORS[s]).pack(side='left', padx=4)
+        self.summary = ttk.Label(sb, text='', cursor='hand2'); self.summary.pack(side='right', padx=12)
+        self.summary.bind('<Button-1>', lambda e: self.nb.select(self.tabs['Issues']))
         self.nb = ttk.Notebook(self.root); self.nb.pack(fill='both', expand=True, padx=8, pady=4)
         self.tabs = {}
         for name in ('Overview', 'Units', 'Items', 'Shop', 'Quietus', 'Story', 'Unlocks', 'Issues', 'Compare', 'Backups', 'Changes'):
             f = ttk.Frame(self.nb, padding=8); self.nb.add(f, text=name); self.tabs[name] = f
         self._overview(); self._units(); self._items(); self._shop(); self._orders(); self._story(); self._unlocks(); self._issues()
         self._compare(); self._backups(); self._changes()
-
-        sb = ttk.Frame(self.root, padding=(8, 2)); sb.pack(fill='x')
-        self.status = ttk.Label(sb, text='Loading game data… (the first start takes about a minute)'); self.status.pack(side='left')
-        leg = ttk.Frame(sb); leg.pack(side='right')
-        for s in (SAFE, RISKY, DANGER):
-            tk.Label(leg, text=f'{DOT} {LABELS[s]}', fg=COLORS[s]).pack(side='left', padx=4)
-        self.summary = tk.Label(sb, text='', cursor='hand2'); self.summary.pack(side='right', padx=12)
-        self.summary.bind('<Button-1>', lambda e: self.nb.select(self.tabs['Issues']))
 
     def _tree(self, parent, cols, widths, height=12):
         fr = ttk.Frame(parent)
@@ -122,10 +122,10 @@ class App(MoreTabs):
         return fr, tv
 
     def _dot(self, parent):
-        lb = tk.Label(parent, text=DOT, fg='#999'); return lb
+        lb = ttk.Label(parent, text=DOT, foreground='#999'); return lb
 
     def _set_dot(self, lb, status, msg=''):
-        lb.configure(fg=COLORS.get(status, '#999'))
+        lb.configure(foreground=COLORS.get(status, '#999'))
         lb.tip = msg
         lb.bind('<Enter>', lambda e: self.status.configure(text=f'{LABELS.get(status, "")}: {msg}' if msg else LABELS.get(status, '')))
 
@@ -143,7 +143,8 @@ class App(MoreTabs):
         r2 = ttk.Frame(rf); r2.pack(anchor='w', pady=(4, 0))
         ttk.Button(r2, text='Back up recruit data…', command=self.backup_recruits).pack(side='left')
         ttk.Button(r2, text='Restore recruit data…', command=self.restore_recruits).pack(side='left', padx=4)
-        ttk.Button(r2, text='Export crash logs…', command=self.export_crash_logs).pack(side='left')
+        ttk.Button(r2, text='Teach missing moves…', command=self.teach_recruits).pack(side='left')
+        ttk.Button(r2, text='Export crash logs…', command=self.export_crash_logs).pack(side='left', padx=4)
         ttk.Separator(f).grid(row=1, column=0, columnspan=6, sticky='we', pady=8)
         # TSMod options (user design, 2026-11-23): settings the TSMod pak reads from the save.
         opt = ttk.LabelFrame(f, text='TSMod options', padding=(10, 6)); opt.grid(row=2, column=4, rowspan=7, columnspan=2,
@@ -181,12 +182,12 @@ class App(MoreTabs):
     def _units(self):
         f = self.tabs['Units']
         left = ttk.Frame(f); left.pack(side='left', fill='y')
-        fr, self.unit_tv = self._tree(left, ('', 'Unit', 'Lv', 'Class'), (24, 150, 40, 170), height=26)
-        fr.pack(fill='y', expand=True)
+        acts = ttk.Frame(left); acts.pack(side='bottom', fill='x')      # before the list, so a short screen shrinks the list
+        ttk.Button(acts, text='Add unit from another save…', command=self.inject_unit).pack(fill='x', pady=(4, 0))
+        self._unit_actions(acts)
+        fr, self.unit_tv = self._tree(left, ('', 'Unit', 'Lv', 'Class'), (24, 150, 40, 170), height=6)
+        fr.pack(fill='both', expand=True)
         self.unit_tv.bind('<<TreeviewSelect>>', lambda e: self.show_unit())
-        b = ttk.Frame(left); b.pack(fill='x', pady=4)
-        ttk.Button(b, text='Add unit from another save…', command=self.inject_unit).pack(fill='x')
-        self._unit_actions(left)
         right = ttk.Frame(f, padding=(12, 0)); right.pack(side='left', fill='both', expand=True)
         self.u_title = ttk.Label(right, text='', style='Hdr.TLabel'); self.u_title.grid(row=0, column=0, columnspan=6, sticky='w')
         self.u_vars = {}; self.u_dots = {}
@@ -196,7 +197,9 @@ class App(MoreTabs):
             v = tk.StringVar(); ttk.Entry(right, textvariable=v, width=8).grid(row=r, column=3 * i + 1, sticky='w')
             d = self._dot(right); d.grid(row=r, column=3 * i + 2, sticky='w'); self.u_vars[key] = v; self.u_dots[key] = d
         r += 1
-        ttk.Label(right, text='Stats (the game recomputes these on level-up and battle entry)', style='Small.TLabel').grid(row=r, column=0, columnspan=6, sticky='w', pady=(6, 0))
+        sh = ttk.Frame(right); sh.grid(row=r, column=0, columnspan=6, sticky='we', pady=(4, 2))
+        ttk.Label(sh, text='Stats (the game recomputes these on level-up and battle entry)', style='Small.TLabel').pack(side='left')
+        ttk.Button(sh, text='Apply level, EXP and stats', command=self.apply_unit_stats).pack(side='right')
         r += 1
         stat_keys = ['hp', 'tp', 'str', 'int', 'def', 'mdf', 'dex', 'agi', 'luk', 'speed_f', 'move_x100', 'jump_up']
         for i, k in enumerate(stat_keys):
@@ -205,15 +208,13 @@ class App(MoreTabs):
             v = tk.StringVar(); ttk.Entry(right, textvariable=v, width=8).grid(row=rr, column=cc + 1, sticky='w')
             self.u_vars[k] = v
         r += 4
-        ttk.Button(right, text='Apply level, EXP and stats', command=self.apply_unit_stats).grid(row=r, column=0, columnspan=3, sticky='w', pady=6)
-        r += 1
         ttk.Label(right, text='Class').grid(row=r, column=0, sticky='w')
-        self.class_var = tk.StringVar(); self.class_box = ttk.Combobox(right, textvariable=self.class_var, width=46)
+        self.class_var = tk.StringVar(); self.class_box = ttk.Combobox(right, textvariable=self.class_var, width=42)
         self.class_box.grid(row=r, column=1, columnspan=3, sticky='we'); self.class_dot = self._dot(right); self.class_dot.grid(row=r, column=4)
         ttk.Button(right, text='Change', command=lambda: self.change_id('class')).grid(row=r, column=5, sticky='w')
         r += 1
         ttk.Label(right, text='Weapon').grid(row=r, column=0, sticky='w')
-        self.weapon_var = tk.StringVar(); self.weapon_box = ttk.Combobox(right, textvariable=self.weapon_var, width=46)
+        self.weapon_var = tk.StringVar(); self.weapon_box = ttk.Combobox(right, textvariable=self.weapon_var, width=42)
         self.weapon_box.grid(row=r, column=1, columnspan=3, sticky='we'); self.weapon_dot = self._dot(right); self.weapon_dot.grid(row=r, column=4)
         ttk.Button(right, text='Change', command=lambda: self.change_id('weapon')).grid(row=r, column=5, sticky='w')
         r += 1
@@ -228,21 +229,21 @@ class App(MoreTabs):
         r += 1
         self._unit_class_actions(right, r)
         r += 1
-        ttk.Label(right, text='Learned moves (the game\'s unit screens show the first 7)',
-                  style='Small.TLabel').grid(row=r, column=0, columnspan=6, sticky='w', pady=(8, 0))
-        r += 1
-        fr, self.learn_tv = self._tree(right, ('', 'Move', 'Id', 'Kind'), (24, 200, 300, 70), height=7)
-        fr.grid(row=r, column=0, columnspan=6, sticky='nsew'); right.rowconfigure(r, weight=1)
-        r += 1
-        lb = ttk.Frame(right); lb.grid(row=r, column=0, columnspan=6, sticky='we', pady=4)
-        self.learn_var = tk.StringVar(); self.learn_box = ttk.Combobox(lb, textvariable=self.learn_var, width=50)
+        book = ttk.Notebook(right); book.grid(row=r, column=0, columnspan=6, sticky='nsew', pady=(6, 0))
+        right.rowconfigure(r, weight=1); right.columnconfigure(5, weight=1)
+        moves, tree = ttk.Frame(book, padding=6), ttk.Frame(book, padding=6)
+        book.add(moves, text='Learned moves'); book.add(tree, text='Weapon tree'); self.unit_book = book
+        ttk.Label(moves, text="The game's unit screens show the first 7.", style='Small.TLabel').pack(anchor='w')
+        lb = ttk.Frame(moves); lb.pack(side='bottom', fill='x', pady=(4, 0))
+        fr, self.learn_tv = self._tree(moves, ('', 'Move', 'Id', 'Kind'), (24, 200, 300, 70), height=3)
+        fr.pack(fill='both', expand=True)
+        self.learn_var = tk.StringVar(); self.learn_box = ttk.Combobox(lb, textvariable=self.learn_var, width=44)
         self.learn_box.pack(side='left')
         self.learn_passive = tk.BooleanVar(); ttk.Checkbutton(lb, text='passive', variable=self.learn_passive).pack(side='left', padx=4)
         ttk.Button(lb, text='Learn', command=self.learn).pack(side='left')
         ttk.Button(lb, text='Unlearn selected', command=self.unlearn).pack(side='left', padx=4)
+        self._unit_tree_panel(tree)
         r += 1
-        self._unit_tree_panel(right, r)
-        r += 2
         self.u_other = ttk.Label(right, text='', style='Small.TLabel', wraplength=640, justify='left')
         self.u_other.grid(row=r, column=0, columnspan=6, sticky='w')
 
@@ -253,7 +254,7 @@ class App(MoreTabs):
         self.item_map = tk.StringVar(value=ITEM_MAPS[0][0])
         for lab, key in ITEM_MAPS:
             ttk.Radiobutton(top, text=lab, value=lab, variable=self.item_map, command=self.show_items).pack(side='left', padx=4)
-        fr, self.item_tv = self._tree(f, ('', 'Item', 'Id', 'Count'), (24, 260, 380, 70), height=20)
+        fr, self.item_tv = self._tree(f, ('', 'Item', 'Id', 'Count'), (24, 260, 380, 70), height=6)
         fr.pack(fill='both', expand=True, pady=6)
         self.item_tv.bind('<Double-1>', lambda e: self.edit_item())
         b = ttk.Frame(f); b.pack(fill='x')
@@ -274,7 +275,7 @@ class App(MoreTabs):
         left = ttk.Frame(pw); pw.add(left, weight=1)
         ttk.Label(left, text='Set current chapter / story position').pack(anchor='w')
         fr = ttk.Frame(left); fr.pack(fill='both', expand=True)
-        self.ch_tv = ttk.Treeview(fr, columns=('idx',), show='tree headings', height=18, selectmode='browse')
+        self.ch_tv = ttk.Treeview(fr, columns=('idx',), show='tree headings', height=6, selectmode='browse')
         self.ch_tv.heading('#0', text='Chapter / part / story point'); self.ch_tv.heading('idx', text='#')
         self.ch_tv.column('#0', width=360); self.ch_tv.column('idx', width=50, stretch=False)
         vs = ttk.Scrollbar(fr, orient='vertical', command=self.ch_tv.yview); self.ch_tv.configure(yscrollcommand=vs.set)
@@ -292,7 +293,7 @@ class App(MoreTabs):
         e.bind('<KeyRelease>', lambda ev: self.show_flags())
         self.flag_on_only = tk.BooleanVar(); ttk.Checkbutton(sf, text='set only', variable=self.flag_on_only, command=self.show_flags).pack(side='left')
         fr = ttk.Frame(right)
-        self.flag_tv = ttk.Treeview(fr, columns=('Value',), show='tree headings', height=20, selectmode='browse')
+        self.flag_tv = ttk.Treeview(fr, columns=('Value',), show='tree headings', height=6, selectmode='browse')
         self.flag_tv.heading('#0', text='Chapter / flag'); self.flag_tv.heading('Value', text='Value')
         self.flag_tv.column('#0', width=360); self.flag_tv.column('Value', width=60, stretch=False)
         for st_ in (SAFE, RISKY, DANGER): self.flag_tv.tag_configure(st_, foreground=COLORS[st_])
@@ -306,7 +307,7 @@ class App(MoreTabs):
     def _issues(self):
         f = self.tabs['Issues']
         ttk.Label(f, text='Every check the editor runs on this save. Select a row and use Fix where one is offered.').pack(anchor='w')
-        fr, self.iss_tv = self._tree(f, ('', 'Status', 'Area', 'Item', 'Details'), (24, 80, 80, 220, 640), height=22)
+        fr, self.iss_tv = self._tree(f, ('', 'Status', 'Area', 'Item', 'Details'), (24, 80, 80, 220, 640), height=6)
         fr.pack(fill='both', expand=True, pady=6)
         b = ttk.Frame(f); b.pack(fill='x')
         ttk.Button(b, text='Fix selected', command=self.fix_issue).pack(side='left')
@@ -317,7 +318,7 @@ class App(MoreTabs):
         f = self.tabs['Backups']
         ttk.Label(f, text='The whole save folder is copied here before every write and every restore. '
                           'The latest 40 are kept; pinned backups are kept forever.', wraplength=900).pack(anchor='w')
-        fr, self.bk_tv = self._tree(f, ('Backup', 'Reason', 'Pinned'), (180, 600, 60), height=18)
+        fr, self.bk_tv = self._tree(f, ('Backup', 'Reason', 'Pinned'), (180, 600, 60), height=6)
         fr.pack(fill='both', expand=True, pady=6)
         b = ttk.Frame(f); b.pack(fill='x')
         ttk.Button(b, text='Back up now', command=self.backup_now).pack(side='left')
@@ -415,8 +416,14 @@ class App(MoreTabs):
         p = filedialog.askopenfilename(filetypes=[('Triangle Strategy save', '*.sav'), ('All files', '*.*')])
         if p: self.open_path(p)
 
+    def sync_slot_box(self):
+        """Show the open file in the slot list (or the placeholder), whatever was picked there."""
+        same = lambda a, b: bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+        paths = getattr(self, 'slot_paths', None) or [None]
+        self.slot_box.current(next((i for i, p in enumerate(paths) if self.save and same(p, self.path)), 0))
+
     def open_path(self, p):
-        if not self.confirm_discard(): return
+        if not self.confirm_discard(): self.sync_slot_box(); return
         try:
             self.save = model.Save(p); self.path = p
         except (Exception, SystemExit) as e:   # tsunits.records stops with SystemExit on a file that it cannot parse
@@ -424,7 +431,9 @@ class App(MoreTabs):
             # Reload, Write, and Restore set self.save to None first. Then remove the old data from the tabs,
             # so that no action uses it.
             if not self.save: self.refresh_all()
+            self.sync_slot_box()
             return
+        self.sync_slot_box()
         self.lock_lbl.configure(text=('Slot 1: LOCKED' if self.safety.is_locked(p) else ''))
         self.refresh_all()
         self.status.configure(text=f'Opened {self.slot_name(p)}: {len(self.save.unit_recs)} units.')
@@ -645,6 +654,8 @@ class App(MoreTabs):
             st, m = checks.record_status(self.T, uid, bytes(src.s1[s:e]))
         else:
             st, m = DANGER, 'the game tables are not loaded yet, so the record could not be checked'
+        if src.version != self.save.version:
+            st, m = DANGER, f'the other save has format {src.version}, this one has {self.save.version}: the record layout may differ'
         self.edit(st, m, lambda: self.save.inject_unit(p, uid, st))
 
     # ---- items
@@ -745,7 +756,19 @@ class App(MoreTabs):
                              f"to {story.describe(idx, self.T)}", justify='left').pack(anchor='w')
         ttk.Label(body, text='How the story goes at each branch on the way (votes and exploration outcomes):',
                   foreground='gray').pack(anchor='w', pady=(8, 2))
-        bf = ttk.Frame(body); bf.pack(fill='x')
+        hold = ttk.Frame(body); hold.pack(fill='x')
+        cv = tk.Canvas(hold, highlightthickness=0, background=ttk.Style().lookup('TFrame', 'background') or win.cget('background'))
+        vs = ttk.Scrollbar(hold, orient='vertical', command=cv.yview); cv.configure(yscrollcommand=vs.set)
+        bf = ttk.Frame(cv); cv.create_window((0, 0), window=bf, anchor='nw')
+        cv.pack(side='left', fill='x', expand=True)
+
+        def fit(_e=None):
+            """The branch list takes the room it needs, up to a height that keeps the buttons on a small screen."""
+            need, room = bf.winfo_reqheight(), max(120, win.winfo_screenheight() - 560)
+            cv.configure(width=bf.winfo_reqwidth(), height=min(need, room), scrollregion=(0, 0, bf.winfo_reqwidth(), need))
+            if need > room: vs.pack(side='right', fill='y')
+            else: vs.pack_forget()
+        bf.bind('<Configure>', fit)
         boxes = {}
 
         def label(i, n, reaches):
@@ -758,7 +781,7 @@ class App(MoreTabs):
             choices.clear(); choices.update(ch)
             for r, (a, var, opts, v) in enumerate(decisions):
                 ttk.Label(bf, text=f"{story.describe(A.index(a), self.T)}  [{var}]").grid(row=2 * r, column=0, sticky='w')
-                cb = ttk.Combobox(bf, state='readonly', width=90, values=[label(*o) for o in opts])
+                cb = ttk.Combobox(bf, state='readonly', width=84, values=[label(*o) for o in opts])
                 cb.current(v); cb.grid(row=2 * r + 1, column=0, sticky='w', padx=(16, 0), pady=(0, 4))
                 cb.bind('<<ComboboxSelected>>', lambda e, var=var, cb=cb: (choices.__setitem__(var, cb.current()), render()))
                 boxes[var] = cb
@@ -861,7 +884,7 @@ class App(MoreTabs):
                                                               f.message + (f'   [fix: {f.fix_label}]' if f.fix else '')), tags=(f.status,))
         cnt = {s: sum(1 for f in self.issues if f.status == s) for s in (DANGER, RISKY)}
         worst = DANGER if cnt[DANGER] else RISKY if cnt[RISKY] else SAFE
-        self.summary.configure(text=f'{DOT} {cnt[DANGER]} dangerous, {cnt[RISKY]} risky', fg=COLORS[worst])
+        self.summary.configure(text=f'{DOT} {cnt[DANGER]} dangerous, {cnt[RISKY]} risky', foreground=COLORS[worst])
 
     def fix_issue(self):
         sel = self.iss_tv.selection()
@@ -953,9 +976,17 @@ class App(MoreTabs):
         except (Exception, SystemExit) as e:
             return DANGER, f'\n\nThe full check failed on the edited save: {e}'
         if not new: return checks.worst(hist), '\n\nFull check: no new problems.'
-        lines = '\n'.join(f'  {LABELS[f.status]}: {f.area} / {f.item}: {f.message}' for f in new[:8])
+        lines = self.short_list([f'{LABELS[f.status]}: {f.area} / {f.item}: {f.message}' for f in new], most=6)
         return (checks.worst(hist + [f.status for f in new]),
-                f'\n\nFull check, problems the edits add ({len(new)}):\n{lines}' + ('\n  …' if len(new) > 8 else ''))
+                f'\n\nFull check, problems the edits add ({len(new)}):\n{lines}')
+
+    @staticmethod
+    def short_list(lines, most=12, width=110, last=False):
+        """Lines for a message box, cut so that its buttons stay on a small screen (Steam Deck: 800 pixels high)."""
+        shown = lines[-most:] if last else lines[:most]
+        out = ['  ' + (x if len(x) <= width else x[:width - 1] + '…') for x in shown]
+        more = f'  … and {len(lines) - most} {"earlier" if last else "more"}' if len(lines) > most else ''
+        return '\n'.join([more] + out if more and last else out + [more] if more else out)
 
     def write_slot(self):
         if not self.save or not self.path: return
@@ -963,7 +994,7 @@ class App(MoreTabs):
         if safety.game_running(): messagebox.showerror(APP, 'The game is running. Close it first.'); return
         if self.safety.is_locked(self.path) and not self.unlock_slot1(self.path): return
         worst, check = self.fresh_check()
-        lines = '\n'.join(f'  {LABELS[s]}: {d}' for d, s in self.save.history[-25:])
+        lines = self.short_list([f'{LABELS[s]}: {d}' for d, s in self.save.history], last=True)
         if not messagebox.askyesno(APP, f'Write {len(self.save.history)} change(s) to {self.slot_name()}?\n'
                                         f'Worst rating: {LABELS[worst]}\n\n{lines}{check}\n\nThe whole save folder is backed up first.',
                                    icon=('warning' if worst != SAFE else 'question')):
@@ -1156,7 +1187,8 @@ class PickDialog(simpledialog.Dialog):
 def main():
     root = tk.Tk()
     try:
-        App(root)
+        app = App(root)
+        root.protocol('WM_DELETE_WINDOW', lambda: app.confirm_discard() and root.destroy())   # ask about unwritten edits
     except Exception:
         messagebox.showerror(APP, traceback.format_exc()); raise
     root.mainloop()

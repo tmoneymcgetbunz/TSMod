@@ -57,6 +57,8 @@ items, story, every id anywhere in the file including saved battle state), with 
     weapon, tree purchases, squad). Equipped accessories stay in the inventory, unequipped. "Back up the picked
     characters first" is on by default. Risky. A removed recruit stays gone, even with the pak installed, until
     restored or re-added;
+  - **Teach missing moves…**: every recruit learns the moves their classes grant at or below their level. For recruits added with
+    editor 1.0.2 or older, who got only one of their two or three starting moves (the Issues tab points them out);
   - **Scrub TSMod data…**: the path back to a vanilla-friendly save. Backs up every recruit, removes them all, clears
     every other TSMod setting the save holds (the fast Chapter 1 switch), then checks the save against the vanilla game
     data only and says whether any id the vanilla game lacks is left. Then remove `TSMod_P.pak` to play without TSMod
@@ -67,8 +69,9 @@ items, story, every id anywhere in the file including saved battle state), with 
     save has them, otherwise adds them); an equipped accessory comes along (the save's count is raised if it owns
     fewer than its units wear). A backup from another save format version is Dangerous.
 
-  Remove, Restore and Scrub refuse a Continue save (a suspended battle) and any save that names TSMod ids outside the
-  recruit records: load it, leave the battle, save to a slot, and edit that. Nothing is written until **Write to slot**.
+  Remove, Restore and Scrub refuse a Continue save (a suspended battle) and any save that still holds TSMod characters from its
+  last battle: load that one, go to the world map, save there, then use the new save. Removed recruits also leave the last
+  battle's lineup.
 - **Overview, Export crash logs…** (no save needed): pick crashes from the game's `Crashes` folder (next to the save
   folder; newest ticked) and save one zip: each crash's `CrashContext.runtime-xml` with machine, login and account ids
   and the Windows user name removed, its `UE4Minidump.dmp` if ticked (a memory snapshot, not cleaned), the TSMod log
@@ -102,7 +105,7 @@ items, story, every id anywhere in the file including saved battle state), with 
   **Try a story change on a spare slot first.** After loading, leave the encampment to reach the world map.
   The flags list is grouped by chapter (with how many are set), searchable, and toggles a flag with a double-click.
 - **Issues:** the legality report (above).
-- **Backups:** every write and restore first copies the whole save folder to `editor_data/backups/<time>/` with SHA-256
+- **Backups:** every write and restore first copies the whole save folder (only the file itself, for a save opened from another folder) to `editor_data/backups/<time>/` with SHA-256
   checks. The last 40 are kept; **Pin** keeps one forever; **Restore** puts one file back (game closed, folder backed up first).
 - **Compare:** every difference between the open save and another slot, a backup or a file (overview, story flags,
   script variables, units, items, Quietus, shop), with a filter.

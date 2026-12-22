@@ -216,7 +216,8 @@ Adding new items = new rows + text, all within reach of the current tools. Icons
 - Convictions: `GOP_Belief_Uplist`, `GOP_Select_Param`. Votes: `GOP_Unit_VoteParam`, `GOP_Vote_*`. Character stories: `GOP_Character_Story`.
 - **Text:** `DataTables/Text/<lang>/GOP_Text_*` (19 tables × 9 languages, rows `SelfId` + `Text`). Scenario dialogue is in `DataTables/Scenario/Text/<lang>/…` (a table per scene).
   - New text = `add_row` + a string edit. `build_mod` needs a `StrProperty` (size-changing) edit; small extension.
-  - A mod that only adds English rows shows nothing (or the key) in other languages **[inferred]**.
+  - A mod that only adds English rows shows nothing (or the key) in other languages **[inferred]**. `build_mod.py` therefore copies
+    new English rows into the other languages (`tools/lang_fill.py`). The Japanese quest table is spelled `GOP_text_Quest`.
 - Hidden **debug menu**: in `DefaultEngine.ini`, set `GameDefaultMap=/Game/Newera/Map/System/DebugTitle.DebugTitle`. You get BattleTest, a BGM player and slot load; many options crash **[community]**. There are also `TestGameFlow` and `Debug_*` scripts in the Lua.
 
 ### Explosives, traps and turrets (map objects) [read 2026-11-17]
@@ -366,6 +367,7 @@ Nobody in the community has made a new map. thuban9 (2022) moved units and added
 - **Story enemy levels do not depend on difficulty.** `*_battle_01_common.lua` picks levels by playthrough count `GAME_RESULT_COUNT` (e.g. Tourney Exharme Lv3 / 35 / 48 on runs 1 / 2 / 3+). Mock battles scale to party level (`GOP_Quest_Info.PartyLvMin/Max`) and have their own Normal/Hard (`ClearFlag_Hard`).
 - Conviction rows `BELIEF_UPLIST_EasyBattle` (Liberty +1), `NormalBattle`, `HardBattle` (Utility +1) are awarded natively. Whether by game difficulty or mock Normal/Hard is unverified.
 - Executable: Blueprint `GetGameDifficultyBP` exec thunk `0x1411c2660` → system object at `[0x144e0f1d0]+0x428` → getter `0x140d2f860` (`movzx eax, byte [rcx+0x37]`). Call sites of the difficulty byte were not traced (time-heavy).
+- **Difficulty getter callers [read 2026-12-18]:** `+d2f860` has exactly 4 rel32 callers. `+e08dff` copies the byte into an object at +0x63 (save/preview metadata [inferred]); `+eeb476` writes it into Lua sysvar 0x37 = 55 (`SYS_GAME_DIFFICULTY`); `+10fd95a` maps the stored byte to a UI index (0xfe → 0, 0xff → 1, 0 → 2, 1 → 3, so the stored value is signed, NORMAL = 0 [inferred]); `+11c2693` is the Blueprint thunk. **None of them is battle math**, so the damage code reads the byte inline or through another path (not found: a scan of the 1,519 references to the system global `+4e0f1d0` for a `+0x428` → `+0x37` read found none). No 4-float table holding 0.75, 1.0 and 1.5 exists in `.rdata`/`.data`, so any multipliers are separate constants or computed [read]. Changing them would need an exe patch or a native hook (UE4SS), not a pak; Lua can read the difficulty (sysvar 55) but has no hook into the damage formula.
 - Community (unverified): higher difficulty = smarter AI (Samurai Gamers); "blanket damage multipliers, not stats" (Reddit claim); "same spoils regardless of difficulty" (Game8 heading).
 - Mods editing unit tables apply on every difficulty.
 - **Measuring it:** same mock battle, same enemy, same attack, on Very Easy vs Hard. Compare the enemy's details screen (level/HP/stats) and the attack forecast (damage, hit %).

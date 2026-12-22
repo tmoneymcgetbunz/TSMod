@@ -140,3 +140,23 @@ python tools/tssave.py encrypt  <template.sav> <plain.bin> <out.sav>
 
 ## Golden-route squad [read]
 - One byte, 6 bytes before the end of each unit record: 0 = none, 1 = Benedict's squad, 2 = Roland's, 3 = Frederica's. Set by the Chapter 17 split; read by `GetPartyTeam`. It survives into New Game+ until the next split rewrites it.
+
+## World-map block [read; matches exactly once in 137 of 137 saves]
+The last thing before the script variables. Loading a save on the world map shows what is stored here:
+- int32, int32, **marker names** of the last map visit, position (3 floats), u8, int32, name, u8;
+- a list of `{40-byte transform, u8, int32 list}`;
+- **marker names to show now**;
+- **next marker** (name), **next scene** (string), bool, bool.
+- A save made between two story points has the second marker list empty and the next marker or next scene set. The map then goes
+  straight on to it. The game's own reset sets both to nothing and the last bool to 0. The editor's story warp fills both lists
+  and does the same reset.
+- **Finding the script-variable table:** take the longest table that ends at the flag table. A variable's value can look like the
+  count of the ones after it: `SCENARIO_ANCHOR` = 21 (a point in Chapter 2) is followed by exactly 20 variables.
+
+## What a battle leaves in a save [read]
+- **Lineup:** int32 count, then per deployment tile `{int32 x, int32 y, u8 facing, name, bool}`. An empty tile has the name `None`.
+  It stays in later saves, so it can name a unit that has no record any more. The editor clears those places when it removes a
+  recruit.
+- **The units of the last battle** stay until another map loads. A slot saved after a battle but before the world map still has
+  them, with every id they use. The editor refuses to remove or restore recruits in such a save: go to the world map and save there.
+

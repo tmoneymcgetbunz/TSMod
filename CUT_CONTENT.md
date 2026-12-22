@@ -205,6 +205,13 @@ polygon staircase in place of the ship-boarding mechanic [tested].
   - "Landroi's / Sycras's / Patriatte's Subordinate";
   - "Ministry Official", "Supervisor", "Concierge", "Herald", "Orlaea".
 
+- **Every named fighter is covered** [read, 2026-12-22: all units spawned by every battle script]. The named characters with battle stats are
+  the 30 vanilla party members, TSMod's 20 recruits and the Hierophant (Idore's summon). Regna, Frani and Tenebris appear in
+  battles only as scenery, with no stats or moves. What's left are unnamed bosses: Sorsley's Guard Captain, "Assassin" and
+  "Mercenary" (side stories), and the Automaton.
+- **Old Chapter 10 battles** (`ms10_x17`, `ms10_x19`): scripts remain, but some of their units use stat rows that no longer exist.
+  The old prologue's battle (`ms01_x01_old_battle_01`) has a map and no script. Neither can be restored as is.
+
 ## 3. Abilities [read; corrected 2026-11-17]
 
 > **Correction.** Sweep 1 listed 108 "unused" abilities. Many are **unused duplicate rows of abilities that are in the game**: the shipped game uses another row with the same name. Examples:
